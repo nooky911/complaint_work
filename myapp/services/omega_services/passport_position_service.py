@@ -389,7 +389,49 @@ class PassportPositionService:
         )
 
     @classmethod
-    def candidates(cls, nodes, states, by_code, equipment_id, parent_nodes=None):
+    def element_component_ids(cls, node, nodes, states, by_code, parent_ids, equipment):
+        """Находит выбранные компоненты по дереву или принадлежности к той же КП"""
+        parents = set(parent_ids or ())
+        if not parents:
+            return set()
+        direct = parents.intersection(
+            ancestor.id for ancestor in cls.ancestors(node, by_code) if ancestor.id != node.id
+        )
+        if not equipment:
+            return direct
+
+        # Omega хранит часть элементов КП в соседних ветках тележки
+        element_ctx = cls.context(node, by_code)
+        keys = ("section", "bogie_id", "kp")
+        if not all(element_ctx[key] for key in keys):
+            return direct
+
+        classifier_parents = set()
+        equipment_id = states[node.id].get("equipment_id")
+        while equipment_id in equipment and equipment_id not in classifier_parents:
+            classifier_parents.add(equipment_id)
+            equipment_id = cls.family(equipment_id, equipment)
+        classifier_parents.discard(states[node.id].get("equipment_id"))
+
+        related = set()
+        for parent_id in parents - direct:
+            parent = nodes.get(parent_id)
+            if (
+                parent is None
+                or not re.search(r"кол[её]сная\s+пара", parent.tree_name or "", re.I)
+                or not states[parent_id].get("is_present", True)
+                or states[parent_id].get("equipment_id") not in classifier_parents
+            ):
+                continue
+            parent_ctx = cls.context(parent, by_code)
+            if all(parent_ctx[key] == element_ctx[key] for key in keys):
+                related.add(parent_id)
+        return direct or (related if len(related) == 1 else set())
+
+    @classmethod
+    def candidates(
+        cls, nodes, states, by_code, equipment_id, parent_nodes=None, *, equipment=None
+    ):
         """Находит экземпляры нужного типа под выбранным компонентом"""
         return [
             n
@@ -399,7 +441,9 @@ class PassportPositionService:
             and states[n.id].get("is_present", True)
             and (
                 not parent_nodes
-                or any(a.id in parent_nodes for a in cls.ancestors(n, by_code))
+                or cls.element_component_ids(
+                    n, nodes, states, by_code, parent_nodes, equipment
+                )
             )
         ]
 
@@ -460,6 +504,7 @@ class PassportPositionService:
                 by_code,
                 eid,
                 component_nodes if role == "element" else None,
+                equipment=equipment,
             )
             if matches:
                 result["required_roles"].append(role)
@@ -474,7 +519,11 @@ class PassportPositionService:
                         "version": n.version,
                         "state": states[n.id],
                         "context": ctx,
-                        "ancestor_ids": [a.id for a in cls.ancestors(n, by_code)],
+                        "component_node_ids": sorted(
+                            cls.element_component_ids(
+                                n, nodes, states, by_code, component_nodes, equipment
+                            )
+                        ) if role == "element" else [],
                     }
                 )
             result[role].sort(
@@ -705,9 +754,11 @@ class PassportPositionService:
 
     @classmethod
     def validate_links(
-        cls, nodes, states, by_code, links, component_id, element_id, section_mask
+        cls, nodes, states, by_code, links, component_id, element_id, section_mask,
+        *, equipment=None,
     ):
         """Проверяет тип, секцию и родителя выбранных экземпляров"""
+        parent_nodes = {x["node_id"] for x in links if x["role"] == "component"}
         seen = set()
         for link in links:
             nid, role = link["node_id"], link["role"]
@@ -735,23 +786,22 @@ class PassportPositionService:
             parent_id = link.get("parent_node_id")
             if (
                 role == "element"
-                and any(x["role"] == "component" for x in links)
+                and parent_nodes
                 and parent_id is None
             ):
                 cls.fail("Для элемента должен быть выбран соответствующий компонент")
             if parent_id is not None:
-                if not any(
-                    x["node_id"] == parent_id and x["role"] == "component"
-                    for x in links
-                ):
+                if parent_id not in parent_nodes:
                     cls.fail("Не выбран родительский компонент элемента")
-                if not any(a.id == parent_id for a in cls.ancestors(n, by_code)):
+                if parent_id not in cls.element_component_ids(
+                    n, nodes, states, by_code, parent_nodes, equipment
+                ):
                     cls.fail("Элемент не принадлежит выбранному компоненту")
         # Если у выбранного компонента нет такого ребёнка в паспорте, оставляем ручной ввод
-        parent_nodes = {x["node_id"] for x in links if x["role"] == "component"}
         for role, eid in [("component", component_id), ("element", element_id)]:
             matches = cls.candidates(
-                nodes, states, by_code, eid, parent_nodes if role == "element" else None
+                nodes, states, by_code, eid, parent_nodes if role == "element" else None,
+                equipment=equipment,
             )
             if matches and not any(x["role"] == role for x in links):
                 cls.fail("Выберите паспортные экземпляры: " + role)
@@ -770,6 +820,7 @@ class PassportPositionService:
             data["component_equipment_id"],
             data.get("element_equipment_id"),
             data["section_mask"],
+            equipment=equipment,
         )
         return cls.plan(
             nodes,

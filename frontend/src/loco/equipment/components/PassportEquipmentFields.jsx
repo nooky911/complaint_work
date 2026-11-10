@@ -93,7 +93,7 @@ export function PassportEquipmentSelector({ data, updateField, query }) {
             ? next.find(
                 (x) =>
                   x.role === "component" &&
-                  option.ancestor_ids?.includes(x.node_id),
+                  option.component_node_ids?.includes(x.node_id),
               )
             : null;
         return {
@@ -115,7 +115,7 @@ export function PassportEquipmentSelector({ data, updateField, query }) {
           values.some((id) =>
             elementOptions
               .find((o) => o.id === x.node_id)
-              ?.ancestor_ids?.includes(id),
+              ?.component_node_ids?.includes(id),
           ),
       );
       next = next.map((x) =>
@@ -127,7 +127,7 @@ export function PassportEquipmentSelector({ data, updateField, query }) {
                 values.find((id) =>
                   elementOptions
                     .find((o) => o.id === x.node_id)
-                    ?.ancestor_ids?.includes(id),
+                    ?.component_node_ids?.includes(id),
                 ) || null,
             },
       );
@@ -178,7 +178,7 @@ export function PassportEquipmentSelector({ data, updateField, query }) {
                       links.some(
                         (l) =>
                           l.role === "component" &&
-                          x.ancestor_ids?.includes(l.node_id),
+                          x.component_node_ids?.includes(l.node_id),
                       )),
                 ),
               );

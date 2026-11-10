@@ -144,6 +144,7 @@ class PassportCaseService:
                 case.component_equipment_id,
                 case.element_equipment_id,
                 case.section_mask,
+                equipment=equipment,
             )
         for link in links:
             if (
