@@ -316,10 +316,14 @@ class PassportHistoryService:
         today = datetime.now().date()
         if fault_date is None and case_id is None:
             return today
-        effective = fault_date or today
-        if effective > today:
+        as_of = fault_date or today
+        if as_of > today:
             PassportPositionService.fail("Дата случая не может быть позже сегодняшней")
-        later = ProductPassportEvent.effective_date > effective
+        later = (
+            ProductPassportEvent.effective_date > as_of
+        ) & ProductPassportEvent.kind.in_(
+            ("case_replacement", "historical_replacement")
+        )
         if case_id is not None:
             later = or_(
                 later,
@@ -342,7 +346,7 @@ class PassportHistoryService:
                 "У позиции есть более позднее изменение или замена по этому случаю. "
                 "Проверьте её историю в паспорте."
             )
-        return effective
+        return today
 
     @classmethod
     @transactional

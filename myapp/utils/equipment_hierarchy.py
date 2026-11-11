@@ -33,13 +33,13 @@ def passport_classifier_ids(equipment, known_ids, present_ids, managed_level=Non
                 item.get("parent_id") if isinstance(item, dict) else item.parent_id
             )
         paths[equipment_id] = list(reversed(path))
-    managed = set()
+    managed = {}
     for equipment_id in known_ids:
         path = paths.get(equipment_id, [])
         if managed_level is None and len(path) >= 2:
-            managed.add(equipment_id)
+            managed[equipment_id] = (path[-2], None)
         elif managed_level is not None and len(path) >= managed_level:
-            managed.add(path[managed_level - 1])
+            managed[path[managed_level - 1]] = (path[managed_level - 2], None)
     if managed_level is None:
         # Соседство само по себе не делает ручную позицию паспортным исполнением
         families = {}
@@ -62,16 +62,20 @@ def passport_classifier_ids(equipment, known_ids, present_ids, managed_level=Non
             base = name[: -len(designation)]
             if base:
                 families.setdefault((path[-2], base), set()).add(key)
-        for variants in families.values():
-            if variants & managed:
-                managed.update(variants)
+        for family, variants in families.items():
+            if variants.intersection(managed):
+                managed.update(dict.fromkeys(variants, family))
     available = {
         parent for equipment_id in present_ids for parent in paths.get(equipment_id, [])
     }
+    matched_families = {family for key, family in managed.items() if key in available}
     allowed = {
         equipment_id
         for equipment_id, path in paths.items()
-        if not any(parent in managed and parent not in available for parent in path)
+        if not any(
+            managed.get(parent) in matched_families and parent not in available
+            for parent in path
+        )
     }
     children = {}
     for equipment_id, path in paths.items():

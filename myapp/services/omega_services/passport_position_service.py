@@ -189,7 +189,7 @@ class PassportPositionService:
 
     @classmethod
     async def load(cls, session, passport_id, as_of=None, exclude_case_id=None):
-        """Читает состав на дату и учитывает уточнения типа того же экземпляра"""
+        """Читает состав на дату с исправленными реквизитами того же экземпляра"""
         passport = await ProductPassportService.get_by_id(session, passport_id)
         if passport is None:
             cls.fail("Паспорт не найден")
@@ -229,7 +229,6 @@ class PassportPositionService:
                     ProductPassportEvent.status == "active",
                     ProductPassportEvent.kind == "manual_correction",
                     ProductPassportEvent.effective_date > as_of,
-                    ProductPassportEventItem.changed_fields.any("equipment_id"),
                 )
                 .correlate(None)
             )
@@ -243,22 +242,20 @@ class PassportPositionService:
             await session.execute(stmt)
         ).all():
             node_id = item.node_id
-            type_correction = kind == "manual_correction" and cls.is_type_only_change(
-                item.changed_fields, item.before_state, item.after_state
-            )
+            manual_correction = kind == "manual_correction"
             if exclude_case_id is not None and event_case_id == exclude_case_id:
                 if kind == "case_replacement":
                     replaced.add(node_id)
                 continue
             if as_of and effective_date > as_of:
-                if type_correction:
+                if manual_correction:
                     if node_id not in replaced:
                         later_corrections[node_id].append(item)
                 else:
-                    # Более поздняя замена или изменение реквизитов разрывает цепочку
+                    # Фактическая замена завершает историю экземпляра
                     replaced.add(node_id)
                 continue
-            if type_correction and node_id in replaced:
+            if manual_correction and node_id in replaced:
                 continue
             if kind in ("case_replacement", "historical_replacement"):
                 replaced.discard(node_id)
@@ -277,12 +274,16 @@ class PassportPositionService:
             state = states[node_id]
             for item in corrections:
                 before = item.before_state
-                if (
-                    state.get("equipment_id") != before.get("equipment_id")
-                    or not cls.same_instance(state, before)
-                ):
+                if state.get("equipment_id") != before.get(
+                    "equipment_id"
+                ) or not cls.same_instance(state, before):
                     break
-                state = cls.with_corrected_type(state, item.after_state)
+                state = cls.compose(state, [item])
+                if "equipment_id" in item.changed_fields:
+                    state["_type_corrected"] = True
+                scan_key = "passport_files_instance_key"
+                if before.get(scan_key) != item.after_state.get(scan_key):
+                    state[scan_key] = item.after_state.get(scan_key)
             states[node_id] = state
         if exclude_case_id and as_of:
             await cls._apply_case_type_corrections(
@@ -298,12 +299,16 @@ class PassportPositionService:
         """Учитывает исправленный тип при повторном открытии случая на его дату"""
         links = await session.scalars(
             select(CasePassportLink)
-            .join(RepairCaseEquipment, RepairCaseEquipment.id == CasePassportLink.case_id)
+            .join(
+                RepairCaseEquipment, RepairCaseEquipment.id == CasePassportLink.case_id
+            )
             .where(
                 CasePassportLink.case_id == case_id,
                 RepairCaseEquipment.passport_id == passport_id,
                 RepairCaseEquipment.fault_date == fault_date,
-                CasePassportLink.selected_state["_type_corrected"].as_boolean().is_(True),
+                CasePassportLink.selected_state["_type_corrected"]
+                .as_boolean()
+                .is_(True),
             )
         )
         for link in links:
@@ -313,7 +318,9 @@ class PassportPositionService:
                 and not state.get("_type_corrected")
                 and cls.same_instance(state, link.selected_state)
             ):
-                states[link.node_id] = cls.with_corrected_type(state, link.selected_state)
+                states[link.node_id] = cls.with_corrected_type(
+                    state, link.selected_state
+                )
 
     @staticmethod
     def ancestors(node, by_code):
@@ -395,7 +402,9 @@ class PassportPositionService:
         if not parents:
             return set()
         direct = parents.intersection(
-            ancestor.id for ancestor in cls.ancestors(node, by_code) if ancestor.id != node.id
+            ancestor.id
+            for ancestor in cls.ancestors(node, by_code)
+            if ancestor.id != node.id
         )
         if not equipment:
             return direct
@@ -430,15 +439,28 @@ class PassportPositionService:
 
     @classmethod
     def candidates(
-        cls, nodes, states, by_code, equipment_id, parent_nodes=None, *, equipment=None
+        cls,
+        nodes,
+        states,
+        by_code,
+        equipment_id,
+        parent_nodes=None,
+        *,
+        equipment=None,
+        section_mask=None,
     ):
-        """Находит экземпляры нужного типа под выбранным компонентом"""
+        """Находит экземпляры нужного типа в выбранных секциях и под выбранным компонентом"""
         return [
             n
             for n in nodes.values()
             if equipment_id
             and states[n.id].get("equipment_id") == equipment_id
             and states[n.id].get("is_present", True)
+            and (
+                section_mask is None
+                or not (section := cls.context(n, by_code)["section"])
+                or section & section_mask
+            )
             and (
                 not parent_nodes
                 or cls.element_component_ids(
@@ -505,13 +527,12 @@ class PassportPositionService:
                 eid,
                 component_nodes if role == "element" else None,
                 equipment=equipment,
+                section_mask=section_mask,
             )
             if matches:
                 result["required_roles"].append(role)
             for n in matches:
                 ctx = cls.context(n, by_code)
-                if ctx["section"] and not (ctx["section"] & section_mask):
-                    continue
                 result[role].append(
                     {
                         "id": n.id,
@@ -519,11 +540,20 @@ class PassportPositionService:
                         "version": n.version,
                         "state": states[n.id],
                         "context": ctx,
-                        "component_node_ids": sorted(
-                            cls.element_component_ids(
-                                n, nodes, states, by_code, component_nodes, equipment
+                        "component_node_ids": (
+                            sorted(
+                                cls.element_component_ids(
+                                    n,
+                                    nodes,
+                                    states,
+                                    by_code,
+                                    component_nodes,
+                                    equipment,
+                                )
                             )
-                        ) if role == "element" else [],
+                            if role == "element"
+                            else []
+                        ),
                     }
                 )
             result[role].sort(
@@ -754,8 +784,16 @@ class PassportPositionService:
 
     @classmethod
     def validate_links(
-        cls, nodes, states, by_code, links, component_id, element_id, section_mask,
-        *, equipment=None,
+        cls,
+        nodes,
+        states,
+        by_code,
+        links,
+        component_id,
+        element_id,
+        section_mask,
+        *,
+        equipment=None,
     ):
         """Проверяет тип, секцию и родителя выбранных экземпляров"""
         parent_nodes = {x["node_id"] for x in links if x["role"] == "component"}
@@ -784,11 +822,7 @@ class PassportPositionService:
             if ctx["section"] and not section_mask & ctx["section"]:
                 cls.fail("Выбрана позиция другой секции")
             parent_id = link.get("parent_node_id")
-            if (
-                role == "element"
-                and parent_nodes
-                and parent_id is None
-            ):
+            if role == "element" and parent_nodes and parent_id is None:
                 cls.fail("Для элемента должен быть выбран соответствующий компонент")
             if parent_id is not None:
                 if parent_id not in parent_nodes:
@@ -800,8 +834,13 @@ class PassportPositionService:
         # Если у выбранного компонента нет такого ребёнка в паспорте, оставляем ручной ввод
         for role, eid in [("component", component_id), ("element", element_id)]:
             matches = cls.candidates(
-                nodes, states, by_code, eid, parent_nodes if role == "element" else None,
+                nodes,
+                states,
+                by_code,
+                eid,
+                parent_nodes if role == "element" else None,
                 equipment=equipment,
+                section_mask=section_mask,
             )
             if matches and not any(x["role"] == role for x in links):
                 cls.fail("Выберите паспортные экземпляры: " + role)
