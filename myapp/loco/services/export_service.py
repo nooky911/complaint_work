@@ -279,6 +279,7 @@ class ExportService:
                     ws.delete_rows(start_row, ws.max_row - start_row + 1)
                 fill_func(ws, cases, start_row)
                 ws.auto_filter.ref = ws.dimensions
+                ws.sheet_view.topLeftCell = "A1"
                 ws.freeze_panes = "B2"
             else:
                 raise ValueError(f"Внимание: Лист '{sheet_name}' не найден в шаблоне")

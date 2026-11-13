@@ -206,7 +206,7 @@ class CaseService:
 
         # Создание RepairCaseEquipment только с его собственными полями
         case = RepairCaseEquipment(**case_creation_data)
-        case.date_recorded = datetime.now()
+        case.date_recorded = datetime.now(timezone.utc)
         case.user_id = user_id
         actor = await session.get(User, actor_id or user_id)
         case.created_by_id = actor.id
