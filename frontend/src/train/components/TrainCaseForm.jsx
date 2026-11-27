@@ -250,7 +250,7 @@ export default function TrainCaseForm({
               data._passport_replacement_invalid !== false)
           )
             setError("Дождитесь расчёта и проверьте установленный состав");
-          else save(equipment.replacementLinks);
+          else save(equipment);
         }}
         onEdit={startEdit}
         onDelete={() => setShowDeleteConfirm(true)}

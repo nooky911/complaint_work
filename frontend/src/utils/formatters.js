@@ -94,12 +94,32 @@ export const hasPassportScopeChanged = (previous, field, value) => {
   );
 };
 
+/** Оставляет ручные данные в выбранных секциях текущего локомотива */
+export const manualFaultyItemsOnScopeChange = (previous, field, value, relatedFields) => {
+  if (["locomotive_model_id", "locomotive_number", "passport_id"].includes(field) &&
+      previous[field] !== value) {
+    return { manual_faulty_items: [] };
+  }
+  if (field !== "section_mask" && !("section_mask" in relatedFields)) return {};
+  const mask = field === "section_mask" ? value : relatedFields.section_mask;
+  return {
+    manual_faulty_items: (previous.manual_faulty_items || []).filter(
+      ({ section }) => section & mask,
+    ),
+  };
+};
+
 /** Сохраняет паспортные номера компонента при смене только его элемента */
 export const applyLocoEquipmentSelection = (previous, { component, element }) => ({
   ...previous,
   component_equipment_id: component,
   element_equipment_id: element,
   malfunction_id: null,
+  manual_faulty_items: (previous.manual_faulty_items || []).filter(({ role }) =>
+    role === "component"
+      ? previous.component_equipment_id === component
+      : previous.component_equipment_id === component && previous.element_equipment_id === element,
+  ),
   passport_links:
     component && previous.component_equipment_id === component
       ? (previous.passport_links || []).filter((link) => link.role === "component")
@@ -107,6 +127,20 @@ export const applyLocoEquipmentSelection = (previous, { component, element }) =>
   replacement_items: [],
   _passport_status: "loading",
 });
+
+/** Заполняет количество ручного оборудования для новых записей */
+export const withDefaultManualFaultyItems = (items, sections, levels, managedRoles) => {
+  const rows = [...(items || [])];
+  for (const [role, equipment] of [["component", levels?.lvl3], ["element", levels?.lvl4]]) {
+    if (!equipment || managedRoles.includes(role)) continue;
+    for (const section of sections) {
+      if (!rows.some((item) => item.section === section && item.role === role)) {
+        rows.push({ section, role, quantity: 1 });
+      }
+    }
+  }
+  return rows;
+};
 
 /** Подставляет б/н в пустые номера установленного оборудования перед отправкой */
 export const normalizeInstalledSerials = (data, current = data) => {
@@ -234,6 +268,7 @@ export const convertCaseToFormData = (caseData) => {
   return {
     id: caseData.id,
     expected_revision: caseData.revision,
+    manual_faulty_items: caseData.manual_faulty_items || [],
     passport_links: caseData.passport_links || [],
     replacement_items: caseData.replacement_items || [],
     // Основные поля

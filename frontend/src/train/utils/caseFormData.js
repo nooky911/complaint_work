@@ -7,6 +7,7 @@ const sharedFields = [
   "fault_discovered_at_id",
   "malfunction_id",
   "repair_type_id",
+  "manual_faulty_items",
   "component_quantity",
   "element_quantity",
   "new_component_quantity",
@@ -113,6 +114,7 @@ export function trainCasePayload(data) {
 export function resetTrainEquipment(data) {
   return {
     ...data,
+    manual_faulty_items: [],
     replacement_items: [],
     _passport_replacement_invalid: true,
     malfunction_id: null,

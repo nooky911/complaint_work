@@ -58,6 +58,10 @@ export function useTrainEquipment(
         : [];
       return {
         ...resetTrainEquipment(d),
+        manual_faulty_items: (d.manual_faulty_items || []).filter(({ role }) =>
+          (levels.lvl3 || levels.lvl1) === (d.train.component_id || d.train.equipment_id) &&
+          (role === "component" || levels.lvl4 === d.train.element_id),
+        ),
         ...(kept.length
           ? {
               component_quantity: d.component_quantity,
@@ -398,6 +402,7 @@ export function useTrainEquipment(
     passportError: passport.isError,
     retryPassport: passport.refetch,
     managedRoles,
+    equipmentContexts,
     selectionError,
     setInstances,
     prettyEquipment,

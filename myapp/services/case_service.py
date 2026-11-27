@@ -134,6 +134,68 @@ class CaseService:
                 data[quantity] = None
 
     @staticmethod
+    def _prepare_manual_faulty_items(
+        data: dict, case: RepairCaseEquipment | None = None
+    ) -> None:
+        """Проверяет распределение по секциям и обновляет сводные поля оборудования"""
+        previous = getattr(case, "manual_faulty_items", None) or []
+        provided = "manual_faulty_items" in data and data["manual_faulty_items"] is not None
+        if not provided and not previous:
+            return
+        mask = data.get("section_mask", getattr(case, "section_mask", 0)) or 0
+        identity_changed = any(
+            field in data and data[field] != getattr(case, field, None)
+            for field in ("locomotive_model_id", "locomotive_number", "passport_id")
+        )
+        rows = data["manual_faulty_items"] if provided else ([] if identity_changed else previous)
+        valid = []
+        seen = set()
+        for row in rows:
+            role, section = row["role"], row["section"]
+            id_field = f"{role}_equipment_id"
+            old_id = getattr(case, id_field, None)
+            equipment_id = data.get(id_field, old_id)
+            if section not in (1, 2, 4) or not mask & section or not equipment_id:
+                if provided:
+                    raise CaseValidationError(
+                        "manual_faulty_items", "Оборудование должно относиться к выбранной секции"
+                    )
+                continue
+            if not provided and equipment_id != old_id:
+                continue
+            if (role, section) in seen:
+                raise CaseValidationError(
+                    "manual_faulty_items", "Данные оборудования в секции указаны дважды"
+                )
+            seen.add((role, section))
+            valid.append({
+                "role": role,
+                "section": section,
+                "quantity": row.get("quantity"),
+                "serial_number": row.get("serial_number"),
+                "manufacture_date": row.get("manufacture_date"),
+            })
+
+        if not provided and valid == previous:
+            data.pop("manual_faulty_items", None)
+            return
+        data["manual_faulty_items"] = valid
+        CaseService.summarize_manual_faulty_items(data, valid, previous)
+
+    @staticmethod
+    def summarize_manual_faulty_items(data: dict, rows: list[dict], previous: list[dict]) -> None:
+        """Обновляет общие поля для списка случаев, фильтров и выгрузки"""
+        for role in {row["role"] for row in [*previous, *rows]}:
+            role_rows = [row for row in rows if row["role"] == role]
+            serials = [row["serial_number"] for row in role_rows if row["serial_number"]]
+            dates = {row["manufacture_date"] for row in role_rows}
+            data[f"{role}_quantity"] = sum(row["quantity"] or 1 for row in role_rows) or (
+                1 if role == "component" else None
+            )
+            data[f"{role}_serial_number_old"] = ", ".join(serials) or None
+            data[f"{role}_manufacture_date_old"] = next(iter(dates)) if len(dates) == 1 else None
+
+    @staticmethod
     def _normalize_installed_serials(
         data: dict, case: RepairCaseEquipment | None = None
     ) -> None:
@@ -191,6 +253,7 @@ class CaseService:
         CaseService._normalize_optional_quantities(case_creation_data)
         CaseService._normalize_installed_serials(case_creation_data)
         await CaseService._prepare_locomotive(session, case_creation_data)
+        CaseService._prepare_manual_faulty_items(case_creation_data)
 
         # Разделение данных
         warranty_work_data = (
@@ -305,6 +368,7 @@ class CaseService:
         CaseService._normalize_optional_quantities(update_data, case)
         old_passport_id = case.passport_id
         await CaseService._prepare_locomotive(session, update_data, case)
+        CaseService._prepare_manual_faulty_items(update_data, case)
         if update_data.get("passport_id", old_passport_id) != old_passport_id:
             existing_links = (
                 await session.scalars(

@@ -21,6 +21,7 @@ from myapp.schemas.cases import CaseDetail
 from myapp.train.models.case_details import TrainCaseDetails
 from myapp.train.models.equipment import TrainEquipment, TrainEquipmentMalfunction
 from myapp.services import CaseValidationError
+from myapp.services.case_service import CaseService
 from myapp.services.reference_service import ReferenceService
 from myapp.services.warranty_service import WarrantyService
 from myapp.services.omega_services.passport_case_service import PassportCaseService
@@ -239,6 +240,19 @@ class TrainCaseService:
                 422,
                 "Экземпляр паспорта не соответствует выбранному компоненту или элементу",
             )
+        manual_keys = set()
+        for item in data.manual_faulty_items or []:
+            if item.section not in wagons or item.section not in data.train.wagon_node_ids:
+                raise HTTPException(422, "Ручные данные должны относиться к выбранному вагону")
+            if (
+                (item.role == "component" and component_nodes)
+                or (item.role == "element" and (element_nodes or not data.train.element_id))
+            ):
+                raise HTTPException(422, "Проверьте способ выбора оборудования вагона")
+            key = (item.section, item.role)
+            if key in manual_keys:
+                raise HTTPException(422, "Ручные данные оборудования вагона указаны дважды")
+            manual_keys.add(key)
         selected_components = selected_ids & component_nodes
         selected_elements = selected_ids & element_nodes
         if not legacy and (
@@ -457,11 +471,22 @@ class TrainCaseService:
             .with_for_update()
         )
         previous = await session.get(TrainCaseDetails, case.id) if case else None
+        previous_manual = (case.manual_faulty_items or []) if case else []
+        if case and data.manual_faulty_items is None and previous_manual:
+            data = type(data).model_validate({
+                **data.model_dump(),
+                "manual_faulty_items": previous_manual,
+            })
         passport, supplier, new_supplier = await TrainCaseService.validate(
             session, data, (case, previous) if case and previous else None
         )
-        await TrainCaseService.check_duplicate(session, data, case_id)
         values = data.model_dump(exclude=COMMON_EXCLUDE)
+        CaseService.summarize_manual_faulty_items(
+            values, values["manual_faulty_items"] or [], previous_manual
+        )
+        await TrainCaseService.check_duplicate(
+            session, data.model_copy(update=values), case_id
+        )
         for quantity, selected in (
             ("element_quantity", data.train.element_id),
             (

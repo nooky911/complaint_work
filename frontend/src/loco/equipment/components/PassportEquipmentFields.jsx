@@ -439,7 +439,9 @@ export function PassportInstanceSummary({
           key={key}
           className="grid grid-cols-1 gap-4 border-b-2 border-slate-300 pb-4 last:border-b-0 last:pb-0 sm:grid-cols-[max-content_minmax(0,1fr)]"
         >
-          <div className="flex flex-col justify-center">
+          <div
+            className={`flex flex-col justify-center${section.items.length === 1 ? " sm:justify-end" : ""}`}
+          >
             <div className="grid w-max">
               <span
                 aria-hidden="true"

@@ -27,11 +27,22 @@ class PassportReplacementInput(BaseModel):
     manufacture_date_text: str | None = Field(default=None, max_length=100)
 
 
+class ManualFaultyItem(BaseModel):
+    """Ручные данные неисправного оборудования одной секции"""
+
+    section: int = Field(gt=0)
+    role: Literal["component", "element"]
+    quantity: int | None = Field(default=None, ge=1)
+    serial_number: str | None = None
+    manufacture_date: str | None = None
+
+
 class CaseBase(BaseModel):
     """Основная схема для общих полей, используемых для создания/обновления"""
 
     passport_links: list[PassportLinkInput] | None = None
     replacement_items: list[PassportReplacementInput] | None = None
+    manual_faulty_items: list[ManualFaultyItem] | None = Field(default=None, max_length=40)
     expected_revision: int | None = None
 
     # Основные поля данных
@@ -80,6 +91,11 @@ class CaseBase(BaseModel):
             value = data.get(field)
             if value is not None and any(character.isalpha() for character in value):
                 raise CaseValidationError(field)
+        for item in self.manual_faulty_items or []:
+            if item.manufacture_date and any(
+                character.isalpha() for character in item.manufacture_date
+            ):
+                raise CaseValidationError("manual_faulty_items", "Проверьте дату изготовления")
         for item in self.replacement_items or []:
             value = item.manufacture_date_text
             if value and any(character.isalpha() for character in value):

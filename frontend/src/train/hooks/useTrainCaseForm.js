@@ -1,3 +1,4 @@
+import { withDefaultManualFaultyItems } from "../../utils/formatters";
 import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { canAssignCaseOwner } from "../../utils/userSections";
@@ -70,12 +71,17 @@ export function useTrainCaseForm({ initial, onClose, onSaved }) {
     if (id && editing) api.post(`/train/cases/${id}/unlock`).catch(() => {});
     onClose();
   };
-  const save = async (passportLinks) => {
+  const save = async ({ replacementLinks, levels, managedRoles }) => {
     setError("");
     setBusy(true);
     try {
       const payload = trainCasePayload(data);
-      if (passportLinks) payload.passport_links = passportLinks;
+      if (replacementLinks) payload.passport_links = replacementLinks;
+      if (!id) {
+        payload.manual_faulty_items = withDefaultManualFaultyItems(
+          payload.manual_faulty_items, payload.train.wagon_node_ids, levels, managedRoles,
+        );
+      }
       const saved = (
         await (id
           ? api.put(`/train/cases/${id}`, payload)

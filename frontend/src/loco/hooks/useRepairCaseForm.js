@@ -10,6 +10,7 @@ import {
   formatApiError,
   applyLocoEquipmentSelection,
   hasPassportScopeChanged,
+  manualFaultyItemsOnScopeChange,
   normalizeInstalledSerials,
 } from "../../utils/formatters";
 import { useCaseValidation } from "../../hooks/useCaseValidation";
@@ -245,6 +246,7 @@ export const useRepairCaseForm = (repairCase, onUpdate, currentUser) => {
           : {}),
         ...relatedFields,
         [field]: value,
+        ...manualFaultyItemsOnScopeChange(prev, field, value, relatedFields),
       };
     });
   };

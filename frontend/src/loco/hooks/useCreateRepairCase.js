@@ -9,11 +9,14 @@ import {
   formatApiError,
   applyLocoEquipmentSelection,
   hasPassportScopeChanged,
+  manualFaultyItemsOnScopeChange,
   normalizeInstalledSerials,
+  withDefaultManualFaultyItems,
 } from "../../utils/formatters";
 import { useCaseValidation } from "../../hooks/useCaseValidation";
 import { useFormReferences } from "../../hooks/api/index";
 import { useLocomotiveNumbers } from "../../hooks/api/useReferencesApi";
+import { SECTIONS_CONFIG } from "../../constants/sections_mask";
 import { logger } from "../../utils/logger";
 
 /** Управляет заполнением и сохранением нового случая */
@@ -117,6 +120,7 @@ export const useCreateRepairCase = (onSuccess, currentUser) => {
           : {}),
         ...relatedFields,
         [field]: value,
+        ...manualFaultyItemsOnScopeChange(prev, field, value, relatedFields),
       };
     });
   };
@@ -198,6 +202,15 @@ export const useCreateRepairCase = (onSuccess, currentUser) => {
     setSaving(true);
     try {
       const payload = normalizeInstalledSerials(formData);
+      const levels = faultyHierarchy?.fullHierarchy;
+      const managedRoles = formData.passport_id ? formData._passport_required_roles || [] : [];
+      const manualItems = withDefaultManualFaultyItems(
+        payload.manual_faulty_items,
+        SECTIONS_CONFIG.filter(({ bit }) => payload.section_mask & bit).map(({ bit }) => bit),
+        levels,
+        managedRoles,
+      );
+      if (manualItems.length) payload.manual_faulty_items = manualItems;
       delete payload.locomotive_identity_locked;
       Object.keys(payload)
         .filter((k) => k.startsWith("_"))

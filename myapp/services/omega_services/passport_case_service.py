@@ -146,6 +146,16 @@ class PassportCaseService:
                 case.section_mask,
                 equipment=equipment,
             )
+        if train_details is None:
+            linked_roles = {link["role"] for link in links}
+            if any(
+                row["role"] in linked_roles
+                for row in (case.manual_faulty_items or [])
+            ):
+                PassportPositionService.fail(
+                    "Для оборудования из паспорта используйте выбор экземпляров",
+                    "manual_faulty_items",
+                )
         for link in links:
             if (
                 link.get("version") is not None

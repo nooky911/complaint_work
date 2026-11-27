@@ -38,19 +38,35 @@ export const FaultyEquipmentBlock = ({
   for (const context of repairCase.equipment_contexts || []) {
     sections.set(context.section, context);
   }
-  // Ручной элемент и паспортный компонент должны находиться в одной секции
   for (const role of ["component", "element"]) {
     if (displayItems.some((item) => item.role === role)) continue;
     const equipment = repairCase[`${role}_equipment`];
-    const serial = repairCase[`${role}_serial_number_old`];
-    const made = repairCase[`${role}_manufacture_date_old`];
-    if (role === "element" && !equipment?.id && !serial && !made) continue;
-    for (const [key, context] of sections) {
+    const rows = (repairCase.manual_faulty_items || []).filter((row) => row.role === role);
+    const legacySerial = repairCase[`${role}_serial_number_old`];
+    const legacyDate = repairCase[`${role}_manufacture_date_old`];
+    if (role === "element" && !equipment?.id && !legacySerial && !legacyDate) continue;
+    const legacy = {
+      quantity: repairCase[`${role}_quantity`],
+      serial_number: legacySerial,
+      manufacture_date: legacyDate,
+    };
+    let contexts;
+    if (rows.length) {
+      contexts = rows.map((row) => [sections.get(row.section), row]);
+    } else if (sections.size <= 1) {
+      contexts = [...sections.values()].map((context) => [context, legacy]);
+    } else {
+      const label = repairCase.direction === "train" ? "Не указан" : "Не указана";
+      contexts = [[{ section_name: label }, legacy]];
+    }
+    for (const [context, row] of contexts) {
+      if (!context) continue;
       displayItems.push({
-        role, node_id: `manual-${role}-${key}`, context,
+        role, node_id: `manual-${role}-${context.section ?? "common"}`, context,
         state: {
-          equipment_name: formatEquipmentName(equipment?.name, repairCase[`${role}_quantity`]),
-          serial_number: serial, manufacture_date_text: formatDate(made),
+          equipment_name: formatEquipmentName(equipment?.name, row.quantity),
+          serial_number: row.serial_number,
+          manufacture_date_text: formatDate(row.manufacture_date),
         },
       });
     }
@@ -74,10 +90,7 @@ export const FaultyEquipmentBlock = ({
           {editor || (
             <EquipmentHierarchyEditor
               isEditing={isEditing}
-              currentId={
-                repairCase.element_equipment?.id ||
-                repairCase.component_equipment?.id
-              }
+              currentId={currentData.element_equipment_id || currentData.component_equipment_id}
               onSelect={handleEquipmentSelect}
               currentData={currentData}
               updateField={updateField}

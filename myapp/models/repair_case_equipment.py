@@ -9,6 +9,7 @@ from sqlalchemy import (
     text,
     Index,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship, Mapped, mapped_column
 from datetime import date, datetime
 
@@ -86,6 +87,7 @@ class RepairCaseEquipment(Base):
     locomotive_identity_locked: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+    manual_faulty_items: Mapped[list[dict] | None] = mapped_column(JSONB)
     mileage: Mapped[int | None] = mapped_column(Integer)
     component_quantity: Mapped[int] = mapped_column(Integer, server_default=text("1"))
     element_quantity: Mapped[int | None] = mapped_column(Integer)

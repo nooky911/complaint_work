@@ -180,6 +180,7 @@ export function TrainEquipmentEditor({
       <EquipmentFields
         mode="old"
         managedRoles={managedRoles}
+        wagonContexts={equipment.equipmentContexts}
         levels={levels}
         currentData={data}
         updateField={update}
