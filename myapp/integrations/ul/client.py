@@ -1,8 +1,12 @@
 import httpx
+import logging
 from datetime import date, datetime
 from html.parser import HTMLParser
 
 from myapp.config import settings
+
+
+logger = logging.getLogger("uvicorn.error")
 
 
 UL_MODEL_TYPES = {
@@ -77,6 +81,9 @@ class ULServiceClient:
             if key in result and result[key] != commissioned_at:
                 raise ValueError(f"Разные даты ввода для {model_name} №{number}")
             result[key] = commissioned_at
+        logger.info("Отчёт UL по локомотивам: строк %s, распознано дат ввода %s", len(rows), len(result))
+        if not result:
+            raise ValueError("UL не вернул ни одной даты ввода для поддерживаемых локомотивов; требуется повторная попытка")
         return result
 
     @staticmethod
@@ -153,7 +160,11 @@ class ULServiceClient:
                 },
             )
             report.raise_for_status()
-            return ULServiceClient.parse_train_report(report.text)
+            identities = ULServiceClient.parse_train_report(report.text)
+            logger.info("Отчёт UL по поездам: распознано подходящих поездов %s", len(identities))
+            if not identities:
+                raise ValueError("UL вернул пустой набор поддерживаемых поездов; требуется повторная попытка")
+            return identities
 
 
 class _TrainReportParser(HTMLParser):
