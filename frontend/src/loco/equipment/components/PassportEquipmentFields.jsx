@@ -32,7 +32,6 @@ const passportOptionName = (option) =>
 /** Выбор неисправных экземпляров паспорта по секциям */
 export function PassportEquipmentSelector({ data, updateField, query }) {
   const links = data.passport_links || [];
-  const singleComponent = links.filter((link) => link.role === "component").length === 1;
   const unavailable = !!query.data && links.some((link) =>
     !query.data[link.role]?.some((option) => option.id === link.node_id),
   );
@@ -216,7 +215,7 @@ export function PassportEquipmentSelector({ data, updateField, query }) {
                     allowClear
                     placeholder="Выберите заводские номера"
                   />
-                  {role === "component" && singleComponent && selected.length === 1 && (
+                  {selected.length === 1 && links.filter((link) => link.role === role).length === 1 && (
                     <div className="flex justify-end">
                       <PassportCorrectionButton
                         passportId={data.passport_id}
@@ -232,14 +231,14 @@ export function PassportEquipmentSelector({ data, updateField, query }) {
                             updateField("expected_revision", result.case_revision);
                           }
                           const option = result.position;
-                          if (option?.equipment_id === data.component_equipment_id) {
+                          if (option && option.equipment_id === data[`${role}_equipment_id`]) {
                             updateField("passport_links", links.map((link) =>
                               link === selected[0]
-                                ? { ...link, version: option.version, state: { ...link.state, ...option } }
+                                ? { ...link, version: option.version ?? link.version, state: { ...link.state, ...option } }
                                 : link,
                             ), data.id ? {} : {
-                              component_serial_number_old: option.serial_number || "б/н",
-                              component_manufacture_date_old: option.manufacture_date_text || "—",
+                              [`${role}_serial_number_old`]: option.serial_number || "б/н",
+                              [`${role}_manufacture_date_old`]: option.manufacture_date_text || "—",
                             });
                           }
                         }}

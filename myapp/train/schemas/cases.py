@@ -1,9 +1,17 @@
 from datetime import date
+from typing import NotRequired
 from pydantic import BaseModel, ConfigDict, Field
 
 from myapp.schemas.cases import CaseBase, PassportLinkInput
+from myapp.schemas.omega.product_passports import PassportPositionContext
 from myapp.schemas.warranty import WarrantyWorkUpdate
 from myapp.schemas.waybill import WaybillDocUpdate
+
+
+class TrainPassportPositionContext(PassportPositionContext):
+    """Расположение позиции с привязкой к выбранному вагону"""
+
+    wagon_id: NotRequired[int]
 
 
 class TrainDetailsInput(BaseModel):

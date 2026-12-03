@@ -20,12 +20,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myapp.models.product_passports import ProductPassport
 from myapp.auth.dependencies import (
     require_editor_or_superadmin,
+    require_superadmin,
     require_viewer_or_higher,
 )
+from myapp.config import settings
 from myapp.database.base import get_db
 from myapp.models.user import User
 from myapp.schemas.omega.product_passports import (
     PassportCorrection,
+    RemovedPassportCorrection,
     PassportReplacementPreview,
     ProductPassportModelResponse,
     ProductPassportResponse,
@@ -36,6 +39,9 @@ from myapp.services.omega_services.passport_history_service import (
     PassportHistoryService,
 )
 from myapp.services.omega_services.passport_file_service import PassportFileService
+from myapp.services.omega_services.passport_replacement_service import (
+    PassportReplacementService,
+)
 from myapp.services.omega_services.passport_position_service import (
     PassportPositionService,
 )
@@ -44,6 +50,10 @@ from myapp.services.omega_services.product_passport_export_service import (
 )
 from myapp.services.omega_services.product_passport_service import (
     ProductPassportService,
+)
+from myapp.services.omega_services.product_passport_scheduler import (
+    manual_passport_sync_status,
+    start_manual_passport_sync,
 )
 
 
@@ -112,6 +122,26 @@ async def search_product_passports(
         product_number=product_number,
         direction=direction,
     )
+
+
+@router.post("/sync", status_code=202)
+async def start_passport_sync(
+    _admin: Annotated[User, Depends(require_superadmin)],
+):
+    """Запускает принудительную загрузку новых паспортов"""
+    if not (settings.OMEGA_SYNC_ENABLED and settings.UL_SYNC_ENABLED):
+        raise HTTPException(503, "Синхронизация паспортов отключена")
+    if not start_manual_passport_sync():
+        raise HTTPException(409, "Синхронизация паспортов уже выполняется")
+    return {"status": "running"}
+
+
+@router.get("/sync")
+async def get_passport_sync_status(
+    _admin: Annotated[User, Depends(require_superadmin)],
+):
+    """Возвращает результат последнего ручного обновления паспортов"""
+    return manual_passport_sync_status()
 
 
 @router.get(
@@ -202,7 +232,7 @@ async def passport_replacement_preview(
 ):
     """Возвращает состав установленного оборудования для заполнения"""
     try:
-        return await PassportPositionService.preview(
+        return await PassportReplacementService.preview(
             session, passport_id, data.model_dump()
         )
     except CaseValidationError as exc:
@@ -272,6 +302,38 @@ async def correct_passport_position(
     if "case_fault_date" in data.model_fields_set or data.case_id is not None:
         return {"status": "ok", **result}
     return {"status": "ok"}
+
+
+@router.get("/{passport_id}/nodes/{node_id}/removed-instance")
+async def get_removed_passport_instance(
+    passport_id: int,
+    node_id: int,
+    case_id: Annotated[int, Query(gt=0)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    actor: Annotated[User, Depends(require_editor_or_superadmin)],
+):
+    """Возвращает снимок снятой детали сохранённой замены"""
+    await _check_passport_editor(session, passport_id, actor)
+    replacement = await PassportHistoryService.removed_instance(
+        session, passport_id, node_id, case_id
+    )
+    return replacement[1].before_state if replacement else None
+
+
+@router.patch("/{passport_id}/nodes/{node_id}/removed-instance")
+async def correct_removed_passport_instance(
+    passport_id: int,
+    node_id: int,
+    case_id: Annotated[int, Query(gt=0)],
+    data: RemovedPassportCorrection,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    actor: Annotated[User, Depends(require_editor_or_superadmin)],
+):
+    """Исправляет снятый экземпляр с проверкой редакции случая"""
+    await _check_passport_editor(session, passport_id, actor)
+    return await _passport_file_result(PassportHistoryService.correct_removed_instance(
+        session, passport_id, node_id, case_id, data.model_dump(exclude_unset=True), actor
+    ))
 
 
 @router.get("/{passport_id}/nodes/{node_id}/files")

@@ -1,7 +1,11 @@
 import { SectionPageHeader } from "../components/shared/SectionPageHeader";
-import { useState } from "react";
-import { BookOpenText, SearchX } from "lucide-react";
+import { useEffect, useState } from "react";
+import { BookOpenText, RefreshCw, SearchX } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import api from "../api/api";
+import { useAuth } from "../context/AuthContext";
+import { formatApiError } from "../utils/formatters";
 
 import { PassportSearch } from "../components/productPassports/PassportSearch";
 import { PassportTree } from "../components/productPassports/PassportTree";
@@ -10,8 +14,69 @@ import {
   useProductPassportModels,
 } from "../hooks/api/index.jsx";
 
+const syncKey = ["passport-sync-status"];
+const syncPath = "/product-passports/sync";
+
+function PassportSyncButton() {
+  const queryClient = useQueryClient();
+  const status = useQuery({
+    queryKey: syncKey,
+    queryFn: async () => (await api.get(syncPath)).data,
+    refetchInterval: (query) => query.state.data?.status === "running" ? 3000 : false,
+  });
+  const start = useMutation({
+    mutationFn: async () => (await api.post(syncPath)).data,
+    onSuccess: (data) => queryClient.setQueryData(syncKey, data),
+  });
+  const result = status.data;
+  useEffect(() => {
+    if (result?.status !== "finished") return;
+    for (const queryKey of [
+      ["product-passports"], ["train-passports"], ["references", "locomotive-numbers"],
+    ]) {
+      queryClient.invalidateQueries({ queryKey });
+    }
+  }, [result, queryClient]);
+
+  const running = start.isPending || result?.status === "running";
+  const loco = result?.results?.loco;
+  const train = result?.results?.train;
+  const failed = result?.status === "finished" && (
+    !loco || !train || loco.failed || train.errors || train.busy
+  );
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <button
+        type="button"
+        onClick={() => start.mutate()}
+        disabled={running || status.isPending}
+        className="flex items-center gap-2 rounded-lg bg-[#0064fe] px-4 py-2 text-sm font-medium text-white transition-all hover:bg-blue-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <RefreshCw className={`h-4 w-4${running ? " animate-spin" : ""}`} aria-hidden="true" />
+        {running ? "Обновление…" : "Обновить"}
+      </button>
+      {start.isError ? (
+        <p role="alert" className="text-right text-xs text-red-600">
+          {formatApiError(start.error, "Не удалось запустить обновление")}
+        </p>
+      ) : status.isError ? (
+        <p role="alert" className="text-right text-xs text-red-600">
+          Не удалось проверить состояние обновления
+        </p>
+      ) : result?.status === "finished" && (
+        <p role="status" className={`text-right text-xs ${failed ? "text-red-600" : "text-slate-500"}`}>
+          {failed
+            ? `Обновление завершилось с ошибками. Добавлено паспортов: ${(loco?.imported ?? 0) + (train?.added ?? 0)}`
+            : `Добавлено паспортов: ${(loco?.imported ?? 0) + (train?.added ?? 0)}`}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function ProductPassportsPage({ direction = "loco" }) {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [selectedModelId, setSelectedModelId] = useState(null);
   const [selectedPassportId, setSelectedPassportId] = useState(null);
   const {
@@ -35,7 +100,7 @@ export default function ProductPassportsPage({ direction = "loco" }) {
       <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-gray-50 p-6">
         <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5">
           <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-            <div className="mb-5 flex items-center gap-3">
+            <div className="mb-5 flex flex-wrap items-start gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
                 <BookOpenText className="h-5 w-5" />
               </div>
@@ -49,6 +114,11 @@ export default function ProductPassportsPage({ direction = "loco" }) {
                   номеру
                 </p>
               </div>
+              {user?.role === "superadmin" && (
+                <div className="ml-auto">
+                  <PassportSyncButton />
+                </div>
+              )}
             </div>
 
             {modelsLoading ? (

@@ -163,12 +163,52 @@ export function PassportCorrectionButton({
   const passport = useProductPassport(open ? passportId : null, {
     refresh: true,
   });
+  const removed = useQuery({
+    queryKey: [
+      "product-passports",
+      passportId,
+      nodeId,
+      "removed-instance",
+      caseContext?.case_id,
+      caseContext?.expected_case_revision,
+    ],
+    queryFn: async ({ signal }) =>
+      (
+        await api.get(
+          `/product-passports/${passportId}/nodes/${nodeId}/removed-instance`,
+          {
+            params: { case_id: caseContext.case_id },
+            signal,
+          },
+        )
+      ).data,
+    enabled:
+      open && !!caseContext?.case_id && canCorrectPassport(user, direction),
+    staleTime: 0,
+    retry: false,
+  });
   const saving =
     useIsMutating({
       mutationKey: ["passport-correction", passportId, nodeId],
     }) > 0;
   if (!canCorrectPassport(user, direction)) return null;
-  const node = passport.data?.nodes.find((item) => item.id === nodeId);
+  const currentNode = passport.data?.nodes.find((item) => item.id === nodeId);
+  const node =
+    removed.data && currentNode
+      ? {
+          ...currentNode,
+          ...removed.data,
+          manufacture_date: removed.data.manufacture_date_text,
+        }
+      : currentNode;
+  const title = removed.data
+    ? "Исправить данные снятой детали"
+    : "Исправить паспорт";
+  const loading =
+    passport.isFetching ||
+    (open &&
+      !!caseContext?.case_id &&
+      (removed.isPending || removed.isFetching));
   return (
     <>
       <button
@@ -180,22 +220,24 @@ export function PassportCorrectionButton({
       </button>
       {open && (
         <PassportPositionDialog
-          title="Исправить паспорт"
-          node={node}
+          title={title}
+          closeOnDismiss={!caseContext || !!caseContext.case_id}
+          node={loading || removed.isError ? null : node}
           onClose={() => {
             if (!saving) setOpen(false);
           }}
         >
           <div className="space-y-3 p-5">
-            {passport.isFetching ? (
+            {loading ? (
               <p role="status" className="text-sm text-slate-600">
                 Загрузка паспорта…
               </p>
-            ) : node && !passport.isError ? (
+            ) : node && !passport.isError && !removed.isError ? (
               <PassportCorrectionForm
                 passportId={passportId}
                 node={node}
                 caseContext={caseContext}
+                removedInstance={!!removed.data}
                 onSaved={(result) => {
                   onSaved(result);
                   setOpen(false);
@@ -214,7 +256,13 @@ export function PassportCorrectionButton({
 }
 
 /** Показывает одно и то же исправление в паспорте и в форме случая */
-function PassportCorrectionForm({ passportId, node, caseContext, onSaved }) {
+function PassportCorrectionForm({
+  passportId,
+  node,
+  caseContext,
+  removedInstance = false,
+  onSaved,
+}) {
   const queryClient = useQueryClient();
   const [keepScans, setKeepScans] = useState(true);
   const [version] = useState(node.version);
@@ -246,6 +294,7 @@ function PassportCorrectionForm({ passportId, node, caseContext, onSaved }) {
           },
         )
       ).data,
+    enabled: !removedInstance,
     ...(caseContext ? { staleTime: 0, retry: false } : {}),
   });
   const emptyValue = (value) =>
@@ -268,14 +317,15 @@ function PassportCorrectionForm({ passportId, node, caseContext, onSaved }) {
           { signal },
         )
       ).data,
-    enabled: !caseContext || types.isSuccess,
+    enabled: !removedInstance && (!caseContext || types.isSuccess),
     staleTime: 30000,
   });
   const save = useMutation({
     mutationKey: ["passport-correction", passportId, node.id],
-    mutationFn: () =>
-      api.patch(`/product-passports/${passportId}/nodes/${node.id}`, {
-        ...form,
+    mutationFn: () => {
+      const path = `/product-passports/${passportId}/nodes/${node.id}`;
+      const instanceFields = {
+        reason: form.reason,
         serial_number:
           form.serial_number === initial.serial_number
             ? undefined
@@ -284,10 +334,25 @@ function PassportCorrectionForm({ passportId, node, caseContext, onSaved }) {
           form.manufacture_date_text === initial.manufacture_date_text
             ? undefined
             : form.manufacture_date_text,
+      };
+      if (removedInstance) {
+        return api.patch(
+          `${path}/removed-instance`,
+          {
+            ...instanceFields,
+            expected_case_revision: caseContext.expected_case_revision,
+          },
+          { params: { case_id: caseContext.case_id } },
+        );
+      }
+      return api.patch(path, {
+        ...instanceFields,
+        equipment_id: form.equipment_id,
         ...caseContext,
         preserve_existing_files: canKeepScans ? keepScans : undefined,
         expected_version: version,
-      }),
+      });
+    },
     onSuccess: async ({ data }) => {
       onSaved(data);
       await Promise.all([
@@ -318,15 +383,18 @@ function PassportCorrectionForm({ passportId, node, caseContext, onSaved }) {
   });
   return (
     <>
-      {caseContext && types.isSuccess && !types.isFetching && (
-        <PassportFiles
-          passportId={passportId}
-          nodeId={node.id}
-          expectedVersion={version}
-        />
-      )}
+      {!removedInstance &&
+        caseContext &&
+        types.isSuccess &&
+        !types.isFetching && (
+          <PassportFiles
+            passportId={passportId}
+            nodeId={node.id}
+            expectedVersion={version}
+          />
+        )}
       <div className="space-y-3 rounded-lg bg-slate-50 p-3">
-        {types.isError && (
+        {!removedInstance && types.isError && (
           <p role="alert" className="text-xs text-red-700">
             {formatApiError(
               types.error,
@@ -341,7 +409,7 @@ function PassportCorrectionForm({ passportId, node, caseContext, onSaved }) {
             </button>
           </p>
         )}
-        {!!types.data?.length && (
+        {!removedInstance && !!types.data?.length && (
           <SearchableSelect
             label={SHARED_LABELS.equipment_type}
             value={form.equipment_id}
@@ -367,7 +435,14 @@ function PassportCorrectionForm({ passportId, node, caseContext, onSaved }) {
           }}
         />
         <EditableField
-          label="Причина исправления"
+          label={
+            <>
+              Причина исправления{" "}
+              <span className="font-normal tracking-normal normal-case">
+                *обязательно для заполнения
+              </span>
+            </>
+          }
           maxLength={2000}
           type="textarea"
           value={form.reason}
@@ -396,8 +471,7 @@ function PassportCorrectionForm({ passportId, node, caseContext, onSaved }) {
           disabled={
             !form.reason.trim() ||
             save.isPending ||
-            types.isPending ||
-            types.isError
+            (!removedInstance && (types.isPending || types.isError))
           }
           onClick={() => save.mutate()}
           className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white disabled:cursor-wait disabled:opacity-70"
@@ -413,7 +487,14 @@ function PassportCorrectionForm({ passportId, node, caseContext, onSaved }) {
 }
 
 /** Удерживает фокус в окне позиции и возвращает его после закрытия */
-function PassportPositionDialog({ title, node, wide, onClose, children }) {
+function PassportPositionDialog({
+  title,
+  node,
+  wide,
+  closeOnDismiss = true,
+  onClose,
+  children,
+}) {
   const dialogRef = useRef(null);
   const titleId = useId();
   useEffect(() => {
@@ -427,10 +508,10 @@ function PassportPositionDialog({ title, node, wide, onClose, children }) {
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (closeOnDismiss) onClose();
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (closeOnDismiss && event.target === event.currentTarget) onClose();
       }}
       className={`m-auto w-[calc(100%-2rem)] ${wide ? "max-w-6xl" : "max-w-md"} overflow-hidden rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-900/60 backdrop:backdrop-blur-sm`}
     >
@@ -484,7 +565,9 @@ function HistoryRow({
       ? new Date(event.recorded_at).toLocaleString("ru-RU")
       : formatDate(event.date);
   const reason = manual
-    ? "Ручное исправление"
+    ? event.case_snapshot?.removed_instance_correction
+      ? "Исправление снятой детали"
+      : "Ручное исправление"
     : restored
       ? "Восстановленная замена"
       : `Случай №${event.display_number ?? event.case_snapshot?.display_number ?? "—"}`;
@@ -500,17 +583,19 @@ function HistoryRow({
       <td className="px-4 py-4 font-semibold text-indigo-700">{reason}</td>
       <td className="relative px-10 py-4">
         <HistoryEquipment state={event.before} />
-        <PassportFiles
-          passportId={passportId}
-          nodeId={nodeId}
-          eventId={event.id}
-          side="before"
-          context={fileContexts?.before}
-          compact
-          historyLoading={historyLoading}
-          historyError={historyError}
-          retryHistory={retryHistory}
-        />
+        {!event.case_snapshot?.removed_instance_correction && (
+          <PassportFiles
+            passportId={passportId}
+            nodeId={nodeId}
+            eventId={event.id}
+            side="before"
+            context={fileContexts?.before}
+            compact
+            historyLoading={historyLoading}
+            historyError={historyError}
+            retryHistory={retryHistory}
+          />
+        )}
         <svg
           aria-hidden="true"
           viewBox="0 0 32 20"
@@ -526,17 +611,19 @@ function HistoryRow({
       </td>
       <td className="px-4 py-4">
         <HistoryEquipment state={event.after} />
-        <PassportFiles
-          passportId={passportId}
-          nodeId={nodeId}
-          eventId={event.id}
-          side="after"
-          context={fileContexts?.after}
-          compact
-          historyLoading={historyLoading}
-          historyError={historyError}
-          retryHistory={retryHistory}
-        />
+        {!event.case_snapshot?.removed_instance_correction && (
+          <PassportFiles
+            passportId={passportId}
+            nodeId={nodeId}
+            eventId={event.id}
+            side="after"
+            context={fileContexts?.after}
+            compact
+            historyLoading={historyLoading}
+            historyError={historyError}
+            retryHistory={retryHistory}
+          />
+        )}
       </td>
       <td className="space-y-1 px-4 py-4 break-words whitespace-pre-wrap">
         {event.case_snapshot?.malfunction && (

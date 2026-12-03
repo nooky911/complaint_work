@@ -274,7 +274,6 @@ class CaseService:
         actor = await session.get(User, actor_id or user_id)
         case.created_by_id = actor.id
         case.created_by_name = actor.full_name or actor.login
-        case.creator_source = "created"
 
         # Создание WarrantyWork и привязывание как ORM-объект
         new_warranty_work = WarrantyWork(**warranty_work_data)

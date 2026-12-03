@@ -1,7 +1,30 @@
 from datetime import date, datetime
+from typing import Any, TypedDict
 from pydantic import BaseModel, ConfigDict, Field
 
 from myapp.schemas.cases import PassportLinkInput
+
+
+class PassportPositionContext(TypedDict):
+    """Расположение экземпляра в дереве паспорта"""
+
+    section: int
+    section_name: str
+    bogie_id: int | None
+    kp: int | None
+    side: str | None
+    position: str | None
+    caption: str
+    path: str
+
+
+class PassportFileList(TypedDict):
+    """Файлы и состояние загрузки для одного экземпляра оборудования"""
+
+    instance_key: str
+    files: list[dict[str, Any]]
+    omega_error: str | None
+    direction: str
 
 
 class ProductPassportModelResponse(BaseModel):
@@ -69,6 +92,16 @@ class PassportReplacementPreview(BaseModel):
     repair_type_id: int
     case_id: int | None = None
     passport_links: list[PassportLinkInput]
+
+
+class RemovedPassportCorrection(BaseModel):
+    """Исправление номера и даты снятого экземпляра в сохранённой замене"""
+
+    model_config = ConfigDict(extra="forbid")
+    expected_case_revision: int = Field(ge=1)
+    reason: str = Field(min_length=1, max_length=2000)
+    serial_number: str | None = Field(default=None, max_length=255)
+    manufacture_date_text: str | None = Field(default=None, max_length=100)
 
 
 class PassportCorrection(BaseModel):

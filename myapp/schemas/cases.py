@@ -163,7 +163,6 @@ class CaseOutputData(CaseBase):
     revision: int = 1
     created_by_id: int | None = None
     created_by_name: str | None = None
-    creator_source: str | None = None
 
     id: int
     locomotive_identity_locked: bool = False

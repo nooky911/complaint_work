@@ -1,7 +1,6 @@
 import re
 from collections import defaultdict
-from datetime import datetime
-from typing import Any
+from typing import Any, NoReturn
 from sqlalchemy import or_, select
 
 from myapp.loco.models.equipment import Equipment
@@ -14,6 +13,7 @@ from myapp.models.product_passports import (
     ProductPassportEventItem,
     ProductPassportNode,
 )
+from myapp.schemas.omega.product_passports import PassportPositionContext
 from myapp.services import CaseValidationError
 from myapp.services.omega_services.product_passport_service import (
     ProductPassportService,
@@ -37,7 +37,6 @@ class PassportPositionService:
         "tree_name",
     )
 
-    REPLACEMENT_TYPES = {1, 2, 3}
     TYPE_FIELDS = (
         "equipment_id",
         "equipment_name",
@@ -87,7 +86,7 @@ class PassportPositionService:
         )
 
     @staticmethod
-    def fail(message, field="passport_links"):
+    def fail(message: str, field: str = "passport_links") -> NoReturn:
         """Сообщает об ошибке выбора или изменения паспорта"""
         raise CaseValidationError(field, message)
 
@@ -241,6 +240,8 @@ class PassportPositionService:
         for item, kind, source_case_id, effective_date, event_case_id in (
             await session.execute(stmt)
         ).all():
+            if not item.changed_fields:
+                continue
             node_id = item.node_id
             manual_correction = kind == "manual_correction"
             if exclude_case_id is not None and event_case_id == exclude_case_id:
@@ -286,17 +287,17 @@ class PassportPositionService:
                     state[scan_key] = item.after_state.get(scan_key)
             states[node_id] = state
         if exclude_case_id and as_of:
-            await cls._apply_case_type_corrections(
+            await cls._apply_case_corrections(
                 session, passport_id, as_of, exclude_case_id, states
             )
         by_code = {n.omega_code: n for n in passport.nodes}
         return passport, nodes, states, equipment, by_code
 
     @classmethod
-    async def _apply_case_type_corrections(
+    async def _apply_case_corrections(
         cls, session, passport_id, fault_date, case_id, states
     ):
-        """Учитывает исправленный тип при повторном открытии случая на его дату"""
+        """Учитывает исправления снятого экземпляра при открытии исходного случая"""
         links = await session.scalars(
             select(CasePassportLink)
             .join(
@@ -306,13 +307,24 @@ class PassportPositionService:
                 CasePassportLink.case_id == case_id,
                 RepairCaseEquipment.passport_id == passport_id,
                 RepairCaseEquipment.fault_date == fault_date,
-                CasePassportLink.selected_state["_type_corrected"]
-                .as_boolean()
-                .is_(True),
+                or_(
+                    CasePassportLink.selected_state["_type_corrected"].as_boolean().is_(True),
+                    CasePassportLink.selected_state.has_key("_removed_file_identity"),
+                ),
             )
         )
         for link in links:
             state = states.get(link.node_id)
+            removed = link.selected_state.get("_removed_file_identity")
+            if state and removed:
+                state = {
+                    **state,
+                    **{field: link.selected_state.get(field) for field in (
+                        "serial_number", "manufacture_date", "manufacture_date_text",
+                    )},
+                    "_removed_file_identity": removed,
+                }
+                states[link.node_id] = state
             if (
                 state
                 and not state.get("_type_corrected")
@@ -332,7 +344,9 @@ class PassportPositionService:
             node = by_code.get(node.parent_omega_code)
 
     @classmethod
-    def context(cls, node, by_code):
+    def context(
+        cls, node: ProductPassportNode, by_code: dict[int, ProductPassportNode]
+    ) -> PassportPositionContext:
         """Определяет секцию, тележку, КП и сторону позиции"""
         chain = list(cls.ancestors(node, by_code))
         section = next(
@@ -383,7 +397,7 @@ class PassportPositionService:
         }
 
     @classmethod
-    def label(cls, node, state, by_code):
+    def label(cls, node, state: dict[str, Any], by_code) -> str:
         """Составляет подпись позиции с заводским номером"""
         context = cls.context(node, by_code)
         prefix = context["caption"]
@@ -396,7 +410,10 @@ class PassportPositionService:
         )
 
     @classmethod
-    def element_component_ids(cls, node, nodes, states, by_code, parent_ids, equipment):
+    def element_component_ids(
+        cls, node, nodes, states: dict[int, dict[str, Any]], by_code,
+        parent_ids, equipment: dict[int, dict[str, Any]],
+    ) -> set[int]:
         """Находит выбранные компоненты по дереву или принадлежности к той же КП"""
         parents = set(parent_ids or ())
         if not parents:
@@ -417,7 +434,7 @@ class PassportPositionService:
 
         classifier_parents = set()
         equipment_id = states[node.id].get("equipment_id")
-        while equipment_id in equipment and equipment_id not in classifier_parents:
+        while equipment_id is not None and equipment_id in equipment and equipment_id not in classifier_parents:
             classifier_parents.add(equipment_id)
             equipment_id = cls.family(equipment_id, equipment)
         classifier_parents.discard(states[node.id].get("equipment_id"))
@@ -562,61 +579,6 @@ class PassportPositionService:
         return result
 
     @classmethod
-    def is_kmb_failure(cls, eid, equipment):
-        """Проверяет, относится ли неисправное оборудование к смене КМБ"""
-        names, seen = [], set()
-        while eid in equipment and eid not in seen:
-            seen.add(eid)
-            row = equipment[eid]
-            names.append(
-                row["name"].lower().replace("_", " ").replace("ё", "е").strip()
-            )
-            eid = row["parent_id"]
-        return any(
-            n in {"тэд", "кп", "кмб"}
-            or "колесная пара" in n
-            or "подшипник" in n
-            or "тяговый двигатель" in n
-            for n in names
-        )
-
-    @classmethod
-    def is_kmb_position(cls, node, state, equipment, by_code):
-        """Учитывает и классификатор, и принадлежность позиции к КП в паспорте"""
-        ctx = cls.context(node, by_code)
-        if not (ctx["section"] and ctx["bogie_id"] and ctx["kp"]):
-            # Не превращаем явно выбранную КП в обычную замену при сломанном контексте
-            return any(
-                re.search(
-                    r"кол[её]сная\s+пара|тяговый (?:электро)?двигатель",
-                    a.tree_name or "",
-                    re.I,
-                )
-                for a in cls.ancestors(node, by_code)
-            )
-        return cls.is_kmb_failure(state.get("equipment_id"), equipment) or any(
-            re.search(r"кол[её]сная\s+пара|подшипник", a.tree_name or "", re.I)
-            for a in cls.ancestors(node, by_code)
-        )
-
-    @staticmethod
-    def kmb_member(name):
-        """Проверяет, входит ли позиция в заменяемый состав КМБ"""
-        name = name.lower().replace("_", " ")
-        return any(
-            re.search(pattern, name)
-            for pattern in (
-                r"кол[её]сная пара",
-                r"подшипник",
-                r"поводок тэд",
-                r"тяговый (?:электро)?двигатель",
-                r"(?:электро)?двигатель тяговый",
-                r"корпус букс",
-                r"кожух редуктора",
-            )
-        )
-
-    @classmethod
     def descendants(cls, root, nodes, by_code):
         """Возвращает позицию вместе с её детьми"""
         return [
@@ -624,163 +586,6 @@ class PassportPositionService:
             for n in nodes.values()
             if any(a.id == root.id for a in cls.ancestors(n, by_code))
         ]
-
-    @classmethod
-    def plan(cls, nodes, states, equipment, by_code, links, repair_type):
-        """Составляет список позиций для заполнения установленного оборудования"""
-        roots = {}
-        if repair_type not in cls.REPLACEMENT_TYPES:
-            return []
-        chosen = [
-            nodes[x["node_id"]]
-            for x in links
-            if x["role"] == ("element" if repair_type == 3 else "component")
-        ]
-        if repair_type == 1:
-            failed = [nodes[x["node_id"]] for x in links]
-            kmb = [
-                n
-                for n in failed
-                if cls.is_kmb_position(n, states[n.id], equipment, by_code)
-            ]
-            if kmb:
-                for failed_node in kmb:
-                    ctx = cls.context(failed_node, by_code)
-                    if not all([ctx["section"], ctx["bogie_id"], ctx["kp"]]):
-                        cls.fail(
-                            "Не удалось однозначно определить секцию, тележку и КП для смены КМБ. Уточните позицию в паспорте."
-                        )
-                    key = f"{ctx['section']}:{ctx['bogie_id']}:{ctx['kp']}"
-                    members = [
-                        n
-                        for n in nodes.values()
-                        if cls.kmb_member(n.tree_name)
-                        and all(
-                            cls.context(n, by_code)[k] == ctx[k]
-                            for k in ("section", "bogie_id", "kp")
-                        )
-                    ]
-                    # Включаем само оборудование, пропуская пустые промежуточные узлы
-                    members = [
-                        n
-                        for n in members
-                        if states[n.id].get("serial_number")
-                        or states[n.id].get("equipment_id")
-                        or not any(
-                            v.parent_omega_code == n.omega_code for v in nodes.values()
-                        )
-                    ]
-                    kp_roots = [
-                        n
-                        for n in members
-                        if re.search(r"кол[её]сная пара", n.tree_name, re.I)
-                    ]
-                    ted_roots = [
-                        n
-                        for n in members
-                        if re.search(
-                            r"тяговый (?:электро)?двигатель|(?:электро)?двигатель тяговый",
-                            n.tree_name,
-                            re.I,
-                        )
-                    ]
-                    if len(kp_roots) != 1 or len(ted_roots) != 1:
-                        cls.fail(
-                            "В составе КМБ должны однозначно определяться одна КП и один ТЭД. Исправьте состав паспорта."
-                        )
-                    for root in members:
-                        roots[root.id] = (
-                            "kmb",
-                            key,
-                            root.id in {kp_roots[0].id, ted_roots[0].id},
-                        )
-                chosen = []
-        for root in chosen:
-            roots[root.id] = (
-                "element" if repair_type == 3 else "component",
-                str(root.id),
-                False,
-            )
-        planned = {}
-        for rid, (scope, key, mandatory) in roots.items():
-            root = nodes[rid]
-            for n in cls.descendants(root, nodes, by_code):
-                state = states[n.id]
-                if not state.get("is_present", True):
-                    continue
-                if n.id != rid and not (
-                    state.get("serial_number") or state.get("equipment_id")
-                ):
-                    continue
-                if n.id in planned:
-                    planned[n.id]["required_serial"] |= mandatory and n.id == rid
-                    continue
-                ctx = cls.context(n, by_code)
-                planned[n.id] = {
-                    "node_id": n.id,
-                    "version": n.version,
-                    "scope": scope,
-                    "group_key": key,
-                    "parent_node_id": (
-                        by_code[n.parent_omega_code].id
-                        if n.parent_omega_code in by_code
-                        else None
-                    ),
-                    "context": ctx,
-                    "label": n.tree_name,
-                    "position": ctx["caption"],
-                    "before_state": state,
-                    "equipment_id": state.get("equipment_id"),
-                    "serial_number": None,
-                    "manufacture_date_text": None,
-                    "required_serial": mandatory and n.id == rid,
-                    "allowed_types": (
-                        []
-                        if scope == "kmb"
-                        else cls.allowed_types(state.get("equipment_id"), equipment)
-                    ),
-                }
-        children = defaultdict(list)
-        for planned_item in planned.values():
-            planned_item["parent_node_id"] = next(
-                (
-                    a.id
-                    for a in cls.ancestors(nodes[planned_item["node_id"]], by_code)
-                    if a.id != planned_item["node_id"] and a.id in planned
-                ),
-                None,
-            )
-            children[planned_item["parent_node_id"]].append(planned_item)
-
-        def order(row):
-            """Определяет порядок позиций внутри состава замены"""
-            label = row["label"].lower()
-            priority = (
-                0
-                if re.search(r"кол[её]сная пара", label)
-                else (
-                    1
-                    if re.search(
-                        r"тяговый (?:электро)?двигатель|(?:электро)?двигатель тяговый",
-                        label,
-                    )
-                    else 2
-                )
-            )
-            return row["context"]["section"], row["group_key"], priority, row["node_id"]
-
-        ordered = []
-
-        def visit(row, depth):
-            """Добавляет позицию и её детей в список с глубиной вложенности"""
-            row["depth"] = depth
-            ordered.append(row)
-            for child in sorted(children[row["node_id"]], key=order):
-                visit(child, depth + 1)
-
-        for root in sorted(children[None], key=order):
-            visit(root, 0)
-        return ordered
 
     @classmethod
     def validate_links(
@@ -791,7 +596,7 @@ class PassportPositionService:
         links,
         component_id,
         element_id,
-        section_mask,
+        section_mask: int | None,
         *,
         equipment=None,
     ):
@@ -819,7 +624,7 @@ class PassportPositionService:
                     "Тип выбранной позиции не соответствует неисправному оборудованию"
                 )
             ctx = cls.context(n, by_code)
-            if ctx["section"] and not section_mask & ctx["section"]:
+            if ctx["section"] and not (section_mask or 0) & ctx["section"]:
                 cls.fail("Выбрана позиция другой секции")
             parent_id = link.get("parent_node_id")
             if role == "element" and parent_nodes and parent_id is None:
@@ -844,31 +649,6 @@ class PassportPositionService:
             )
             if matches and not any(x["role"] == role for x in links):
                 cls.fail("Выберите паспортные экземпляры: " + role)
-
-    @classmethod
-    async def preview(cls, session, passport_id, data):
-        """Проверяет выбор и показывает состав будущей замены"""
-        _, nodes, states, equipment, by_code = await cls.load(
-            session, passport_id, data["fault_date"], data.get("case_id")
-        )
-        cls.validate_links(
-            nodes,
-            states,
-            by_code,
-            data.get("passport_links", []),
-            data["component_equipment_id"],
-            data.get("element_equipment_id"),
-            data["section_mask"],
-            equipment=equipment,
-        )
-        return cls.plan(
-            nodes,
-            states,
-            equipment,
-            by_code,
-            data["passport_links"],
-            data["repair_type_id"],
-        )
 
     @staticmethod
     def equipment_tree_name(old, equipment_name, context):
@@ -913,56 +693,3 @@ class PassportPositionService:
             return updated
         caption = context.get("caption")
         return ((caption + " ") if caption and caption != "Позиция" else "") + name
-
-    @classmethod
-    def replacement_state(cls, item, value, equipment, has_children=False):
-        """Проверяет и собирает данные установленного оборудования"""
-        old = item["before_state"]
-        new: dict[str, Any] = dict(old)
-        new.pop("_installation_case_id", None)
-        eid = value.get("equipment_id", old.get("equipment_id"))
-        allowed = {v["id"] for v in item["allowed_types"]}
-        if item["scope"] == "kmb" and eid != old.get("equipment_id"):
-            cls.fail("Типы внутри КМБ менять нельзя")
-        if (
-            item["scope"] != "kmb"
-            and eid != old.get("equipment_id")
-            and eid not in allowed
-        ):
-            cls.fail("Новый тип относится к другому семейству")
-        if eid != old.get("equipment_id") and has_children:
-            cls.fail(
-                "У смены типа есть дети. Сначала уточните соответствие состава нового типа в паспорте."
-            )
-        serial = cls.clean(value.get("serial_number")) or "б/н"
-        manufacture = cls.clean(value.get("manufacture_date_text"))
-        if item["required_serial"] and (
-            not serial or serial.casefold() in ("б/н", "-", "—")
-        ):
-            cls.fail("При смене КМБ обязательны номера КП и ТЭД")
-        if manufacture and any(c.isalpha() for c in manufacture):
-            cls.fail("Дата изготовления не должна содержать буквы")
-        full_date = None
-        if manufacture:
-            for fmt in ("%d.%m.%Y", "%Y-%m-%d"):
-                try:
-                    full_date = datetime.strptime(manufacture, fmt).date().isoformat()
-                    break
-                except ValueError:
-                    pass
-        eq = equipment.get(eid, {})
-        new.update(
-            equipment_id=eid,
-            equipment_name=eq.get("name"),
-            serial_number=serial,
-            manufacture_date_text=manufacture,
-            manufacture_date=full_date,
-            supplier_id=eq.get("supplier_id"),
-            manufacturer=None,
-            install_date=None,
-        )
-        new["tree_name"] = cls.equipment_tree_name(old, eq.get("name"), item["context"])
-        if eid != old.get("equipment_id"):
-            new["designation"] = None
-            new["full_name"] = None
-        return new

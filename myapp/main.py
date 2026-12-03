@@ -12,6 +12,7 @@ from myapp.database.base import Base, engine
 from myapp.debug_logger import setup_debug_logging
 from myapp.services.omega_services.product_passport_scheduler import (
     run_product_passport_sync_scheduler,
+    stop_manual_passport_sync,
 )
 
 
@@ -46,6 +47,7 @@ async def lifespan(_: FastAPI):
         with suppress(asyncio.CancelledError):
             await passport_sync_task
 
+    await stop_manual_passport_sync()
     print("Приложение завершает работу")
 
 

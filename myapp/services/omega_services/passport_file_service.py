@@ -2,11 +2,12 @@ import asyncio
 import logging
 import re
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from sqlalchemy import select, func
 
 from myapp.database.transactional import transactional
-from myapp.services import CaseValidationError
+from myapp.integrations.omega.stock_client import OmegaStockClient
 from myapp.models.product_passports import (
     ProductPassport,
     ProductPassportNode,
@@ -14,8 +15,9 @@ from myapp.models.product_passports import (
     ProductPassportEventItem,
     ProductPassportFile,
 )
-from myapp.integrations.omega.stock_client import OmegaStockClient
 from myapp.schemas.files import FileCategory
+from myapp.schemas.omega.product_passports import PassportFileList
+from myapp.services import CaseValidationError
 from myapp.services.storage_service import StorageService
 from myapp.validators.file_validator import FileValidator, MAX_FILE_SIZE, MAX_CASE_SIZE
 
@@ -38,6 +40,9 @@ class PassportFileService:
                 .where(
                     ProductPassportEventItem.node_id == node_id,
                     ProductPassportEvent.passport_id == passport_id,
+                    ProductPassportEvent.case_snapshot["removed_instance_correction"]
+                    .as_boolean()
+                    .is_not(True),
                 )
                 .order_by(
                     ProductPassportEvent.effective_date,
@@ -118,14 +123,16 @@ class PassportFileService:
             if event.status != "active":
                 continue
             before = key
+            original = (
+                item.before_state.get("_removed_file_identity") or item.before_state
+            )
             if (
                 event.kind in ("case_replacement", "historical_replacement")
                 and previous is not None
-                and cls.instance_signature(previous)
-                != cls.instance_signature(item.before_state)
+                and cls.instance_signature(previous) != cls.instance_signature(original)
             ):
                 # Отменённая замена не должна делать снятый позднее экземпляр заводским
-                signature = cls.instance_signature(item.before_state)
+                signature = cls.instance_signature(original)
                 candidates = set()
                 if signature[1] not in ("", "б/н", "-", "—"):
                     for earlier, change in rows:
@@ -216,8 +223,13 @@ class PassportFileService:
         ).all()
         passport = await session.get(ProductPassport, node.passport_id)
         direction = "train" if passport.train_model_id is not None else "loco"
-        result = {
-            key: dict(instance_key=key, files=[], omega_error=None, direction=direction)
+        result: dict[str, PassportFileList] = {
+            key: {
+                "instance_key": key,
+                "files": [],
+                "omega_error": None,
+                "direction": direction,
+            }
             for key in keys
         }
         for file in local:
@@ -323,7 +335,7 @@ class PassportFileService:
         expected_version=None,
     ):
         """Загружает сканы и убирает записанные файлы при откате транзакции"""
-        created_paths = []
+        created_paths: list[Path] = []
         try:
             return await cls._upload(
                 session,
@@ -339,7 +351,7 @@ class PassportFileService:
             )
         except BaseException:
             for path in created_paths:
-                await asyncio.to_thread(path.unlink, missing_ok=True)
+                await asyncio.to_thread(partial(path.unlink, missing_ok=True))
             raise
         finally:
             for file in files:

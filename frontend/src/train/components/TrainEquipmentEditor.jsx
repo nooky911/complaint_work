@@ -140,7 +140,7 @@ export function TrainEquipmentEditor({
                         placeholder="Выберите заводские номера"
                         allowClear
                       />
-                      {role === "component" && selectedIds.length === 1 && optionIds.has(selectedIds[0]) && (
+                      {selectedIds.length === 1 && optionIds.has(selectedIds[0]) && (
                         <div className="flex justify-end">
                           <PassportCorrectionButton
                             passportId={data.passport_id}
@@ -155,9 +155,13 @@ export function TrainEquipmentEditor({
                               if (result.case_revision != null) {
                                 update("revision", result.case_revision);
                               }
-                              if (!data.id && result.position?.equipment_id === (data.train.component_id || data.train.equipment_id)) {
-                                update("component_serial_number_old", result.position.serial_number || "б/н");
-                                update("component_manufacture_date_old", result.position.manufacture_date_text || "—");
+                              const selectedEquipmentId = role === "element"
+                                ? data.train.element_id
+                                : data.train.component_id || data.train.equipment_id;
+                              const position = result.position;
+                              if (!data.id && position && position.equipment_id === selectedEquipmentId) {
+                                update(`${role}_serial_number_old`, position.serial_number || "б/н");
+                                update(`${role}_manufacture_date_old`, position.manufacture_date_text || "—");
                               }
                             }}
                           />

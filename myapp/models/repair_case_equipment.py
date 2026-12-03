@@ -65,7 +65,6 @@ class RepairCaseEquipment(Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     created_by_name: Mapped[str | None] = mapped_column(Text)
-    creator_source: Mapped[str | None] = mapped_column(String(20))
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     passport_selection_key: Mapped[str | None] = mapped_column(String(64))
 

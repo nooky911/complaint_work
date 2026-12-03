@@ -3,11 +3,13 @@ from datetime import date, datetime, timezone
 from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from myapp.constants.case_lock import is_case_lock_active
 from myapp.loco.services.equipment_service import EquipmentService
 from myapp.services.omega_services.passport_file_service import PassportFileService
 from myapp.models.repair_case_equipment import RepairCaseEquipment
+from myapp.models.user import User
 from myapp.database.transactional import transactional
 from myapp.models.product_passports import (
     CasePassportLink,
@@ -311,6 +313,145 @@ class PassportHistoryService:
             )
 
     @staticmethod
+    async def removed_instance(
+        session: AsyncSession, passport_id: int, node_id: int, case_id: int,
+    ) -> tuple[ProductPassportEvent, ProductPassportEventItem, CasePassportLink] | None:
+        """Находит снятый экземпляр выбранной позиции в действующей замене случая"""
+        statement = (
+            select(ProductPassportEvent, ProductPassportEventItem, CasePassportLink)
+            .select_from(ProductPassportEvent)
+            .join(ProductPassportEventItem)
+            .join(
+                CasePassportLink,
+                (CasePassportLink.case_id == ProductPassportEvent.case_id)
+                & (CasePassportLink.node_id == ProductPassportEventItem.node_id),
+            )
+            .where(
+                ProductPassportEvent.passport_id == passport_id,
+                ProductPassportEvent.case_id == case_id,
+                ProductPassportEvent.kind == "case_replacement",
+                ProductPassportEvent.status == "active",
+                ProductPassportEventItem.node_id == node_id,
+            )
+        )
+        row = (await session.execute(statement)).one_or_none()
+        if row is None:
+            return None
+        event, item, link = row
+        return event, item, link
+
+    @classmethod
+    @transactional
+    async def correct_removed_instance(
+        cls, session: AsyncSession, passport_id: int, node_id: int, case_id: int,
+        data: dict[str, Any], actor: User,
+    ) -> dict[str, Any]:
+        """Исправляет снимок снятой детали и сохраняет запись для аудита"""
+        case = await session.get(
+            RepairCaseEquipment, case_id, with_for_update=True, populate_existing=True
+        )
+        if (
+            case is None
+            or case.passport_id != passport_id
+            or case.locked_by_id != actor.id
+            or not is_case_lock_active(case)
+            or case.revision != data["expected_case_revision"]
+        ):
+            PassportPositionService.fail("Откройте актуальную карточку случая на редактирование.", "revision")
+        reason = data["reason"].strip()
+        if not reason:
+            PassportPositionService.fail("Укажите причину исправления")
+
+        await session.execute(
+            select(ProductPassport.id).where(ProductPassport.id == passport_id).with_for_update()
+        )
+        replacement = await cls.removed_instance(session, passport_id, node_id, case_id)
+        if replacement is None:
+            PassportPositionService.fail("Замена изменилась. Откройте актуальную карточку.", "revision")
+        event, item, link = replacement
+        old = item.before_state
+        new = dict(old)
+        updates = {}
+        for field in ("serial_number", "manufacture_date_text"):
+            if field in data:
+                updates[field] = PassportPositionService.clean(data[field])
+        if "manufacture_date_text" in updates:
+            value = updates["manufacture_date_text"]
+            if value and any(character.isalpha() for character in value):
+                PassportPositionService.fail("Дата изготовления не должна содержать буквы")
+            updates["manufacture_date"] = cls._manufacture_date(value)
+        new.update(updates)
+        if new == old:
+            return {"position": old, "case_revision": case.revision}
+
+        file_identity = old.get("_removed_file_identity")
+        if file_identity is None:
+            file_identity = {
+                field: old.get(field)
+                for field in ("equipment_id", "serial_number", "manufacture_date_text", "manufacture_date")
+            }
+        new["_removed_file_identity"] = file_identity
+        item.before_state = new
+        link.selected_state = {**link.selected_state, **updates, "_removed_file_identity": file_identity}
+
+        links = (await session.scalars(
+            select(CasePassportLink)
+            .where(CasePassportLink.case_id == case_id, CasePassportLink.role == link.role)
+            .order_by(CasePassportLink.sort_order, CasePassportLink.id)
+        )).all()
+        setattr(case, f"{link.role}_serial_number_old", ", ".join(
+            row.selected_state.get("serial_number") or "б/н" for row in links
+        ))
+        setattr(case, f"{link.role}_manufacture_date_old", ", ".join(
+            row.selected_state.get("manufacture_date_text") or "—" for row in links
+        ))
+        case.revision += 1
+        today = datetime.now().date()
+        order = (await session.scalar(
+            select(func.max(ProductPassportEvent.day_order)).where(
+                ProductPassportEvent.passport_id == passport_id,
+                ProductPassportEvent.effective_date == today,
+            )
+        ) or 0) + 1
+        audit = ProductPassportEvent(
+            passport_id=passport_id,
+            kind="manual_correction",
+            case_snapshot={
+                "removed_instance_correction": True,
+                "case_id": case_id,
+                "replacement_event_id": event.id,
+            },
+            effective_date=today,
+            day_order=order,
+            actor_id=actor.id,
+            actor_name=actor.full_name or actor.login,
+            reason=reason,
+            status="active",
+        )
+        session.add(audit)
+        await session.flush()
+        session.add(ProductPassportEventItem(
+            event_id=audit.id,
+            node_id=node_id,
+            scope=item.scope,
+            position_context=item.position_context,
+            before_state=old,
+            after_state=new,
+            changed_fields=[],
+        ))
+        return {"position": new, "case_revision": case.revision}
+
+    @staticmethod
+    def _manufacture_date(value):
+        """Приводит полную дату к формату снимка паспорта"""
+        for fmt in ("%d.%m.%Y", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(value or "", fmt).date().isoformat()
+            except ValueError:
+                continue
+        return None
+
+    @staticmethod
     async def correction_date(session, passport_id, node_id, fault_date, case_id):
         """Проверяет, что исправление из случая относится к текущему экземпляру"""
         today = datetime.now().date()
@@ -350,7 +491,10 @@ class PassportHistoryService:
 
     @classmethod
     @transactional
-    async def correct(cls, session, passport_id, node_id, data, actor):
+    async def correct(
+        cls, session: AsyncSession, passport_id: int, node_id: int,
+        data: dict[str, Any], actor: User,
+    ) -> dict[str, Any]:
         """Сохраняет ручное исправление позиции с причиной и автором"""
         await session.execute(
             select(ProductPassport.id)
@@ -453,15 +597,7 @@ class PassportHistoryService:
                     if type_field != field
                 )
             if field == "manufacture_date_text":
-                new["manufacture_date"] = None
-                for fmt in ("%d.%m.%Y", "%Y-%m-%d"):
-                    try:
-                        new["manufacture_date"] = (
-                            datetime.strptime(value or "", fmt).date().isoformat()
-                        )
-                        break
-                    except ValueError:
-                        pass
+                new["manufacture_date"] = cls._manufacture_date(value)
                 changed.append("manufacture_date")
             new[field] = value
             changed.append(field)

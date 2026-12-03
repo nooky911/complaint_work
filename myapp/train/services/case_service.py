@@ -503,7 +503,6 @@ class TrainCaseService:
                 user_id=target_user_id,
                 created_by_id=user.id,
                 created_by_name=user.full_name,
-                creator_source="created",
                 date_recorded=datetime.now(timezone.utc),
                 revision=1,
                 warranty_work=WarrantyWork(),

@@ -22,6 +22,9 @@ from myapp.loco.services.equipment_service import EquipmentService
 from myapp.services.omega_services.passport_history_service import (
     PassportHistoryService,
 )
+from myapp.services.omega_services.passport_replacement_service import (
+    PassportReplacementService,
+)
 from myapp.services.omega_services.passport_position_service import (
     PassportPositionService,
 )
@@ -176,7 +179,7 @@ class PassportCaseService:
                 links,
             )
             if train_details is not None
-            else PassportPositionService.plan(
+            else PassportReplacementService.plan(
                 nodes, states, equipment, by_code, links, case.repair_type_id
             )
         )
@@ -342,7 +345,6 @@ class PassportCaseService:
                     "display_number": display,
                     "creator_id": case.created_by_id,
                     "creator_name": case.created_by_name,
-                    "creator_source": case.creator_source,
                     "malfunction_id": case.malfunction_id,
                     "malfunction": malfunction.defect_name if malfunction else None,
                     "repair_type_id": case.repair_type_id,
@@ -378,7 +380,7 @@ class PassportCaseService:
                         "Установленный тип не соответствует выбранной поездной замене"
                     )
                 old = item["before_state"]
-                new = PassportPositionService.replacement_state(
+                new = PassportReplacementService.replacement_state(
                     item,
                     value,
                     equipment,
