@@ -126,8 +126,7 @@ DETAIL_QUERIES = {
               AND lot.BASE_CODE = p.CODE
         LEFT JOIN OMP_ADM.OMP_OBJECTS party
                ON party.CODE = lot.LOT_SO_NUM_CODE
-        WHERE p.ORDERCODE = :p_document_id
-        ORDER BY p.NUM_POS, p.CODE, lot.CODE
+        WHERE p.ORDERCODE = {document_id}
     """,
     "inplant": """
         SELECT p.CODE AS ITEM_ID, source_lot.CODE AS LOT_MOVEMENT_ID,
@@ -163,8 +162,7 @@ DETAIL_QUERIES = {
               AND source_lot.LOT_DOC_CODE <> p.INVOICECODE
         LEFT JOIN OMP_ADM.OMP_OBJECTS lot_number
                ON lot_number.CODE = source_lot.LOT_SO_NUM_CODE
-        WHERE p.INVOICECODE = :p_document_id
-        ORDER BY p.CODE, source_lot.CODE
+        WHERE p.INVOICECODE = {document_id}
     """,
     "outbound": """
         SELECT p.CODE AS ITEM_ID, source_lot.CODE AS LOT_MOVEMENT_ID,
@@ -185,9 +183,35 @@ DETAIL_QUERIES = {
               AND source_lot.LOT_DOC_CODE <> p.INVOICECODE
         LEFT JOIN OMP_ADM.OMP_OBJECTS party
                ON party.CODE = source_lot.LOT_SO_NUM_CODE
-        WHERE p.INVOICECODE = :p_document_id
-        ORDER BY p.CODE, source_lot.CODE
+        WHERE p.INVOICECODE = {document_id}
     """,
+}
+
+DETAIL_ORDER_BY = {
+    "receipts": "p.NUM_POS, p.CODE, lot.CODE",
+    "inplant": "p.CODE, source_lot.CODE",
+    "outbound": "p.CODE, source_lot.CODE",
+}
+
+DETAIL_FILTER_COLUMNS = {
+    "receipts": {
+        "nomenclature": "s.DESCRIPTION",
+        "nominal_number": "s.NOMSIGN",
+        "party_number": "party.NUM",
+    },
+    "inplant": {
+        "nomenclature": "s.DESCRIPTION",
+        "nominal_number": "s.NOMSIGN",
+        "invoice_number": "i.INVOICENUM",
+        "lot_movement_number": "lot_number.NUM",
+        "original_document_number": "source_lot.LOT_DOC_NUM",
+    },
+    "outbound": {
+        "nomenclature": "s.DESCRIPTION",
+        "nominal_number": "s.NOMSIGN",
+        "party_number": "party.NUM",
+        "original_document_number": "source_lot.LOT_DOC_NUM",
+    },
 }
 
 DOCUMENT_TABLES = {

@@ -41,9 +41,12 @@ class ProductPassportSyncService:
         insert_only: bool = True,
         identities: set[tuple[str, str]] | None = None,
         apply: bool = True,
+        selected_root: OmegaPassportRootData | None = None,
     ) -> dict[str, int]:
         """Проверяет UL-сервис и загружает паспорта с возможностью только добавления"""
-        if (identities is not None or not apply) and not insert_only:
+        if (
+            identities is not None or not apply or selected_root is not None
+        ) and not insert_only:
             raise ValueError(
                 "Адресный импорт и проверка допускаются только без обновления существующих паспортов"
             )
@@ -57,10 +60,14 @@ class ProductPassportSyncService:
                 insert_only,
                 apply,
             )
-            commissioning_dates = await asyncio.to_thread(
-                ULServiceClient.get_commissioning_dates
-            )
-            roots = await asyncio.to_thread(OmegaClient().list_passport_roots)
+            if selected_root is None:
+                commissioning_dates = await asyncio.to_thread(
+                    ULServiceClient.get_commissioning_dates
+                )
+                roots = await asyncio.to_thread(OmegaClient().list_passport_roots)
+            else:
+                commissioning_dates = {}
+                roots = [selected_root]
             if identities is not None:
                 selected = []
                 found = set()
@@ -103,12 +110,16 @@ class ProductPassportSyncService:
                             ProductPassport.locomotive_model_id,
                             ProductPassport.product_number,
                             ProductPassport.commissioned_at,
+                            ProductPassport.selectively_imported,
                         )
                     )
                 ).all()
                 existing_passports = {row.omega_root_code: row for row in existing_rows}
                 existing_by_identity = {
-                    (row.locomotive_model_id, row.product_number): row
+                    (
+                        row.locomotive_model_id,
+                        ProductPassportService.normalized_number(row.product_number),
+                    ): row
                     for row in existing_rows
                 }
                 model_rows = (
@@ -251,17 +262,17 @@ class ProductPassportSyncService:
                         if product_number.isdigit()
                         else None
                     )
-                    if commissioned_at is None:
-                        result["waiting_for_commissioning"] += 1
-                        continue
-
+                    identity = (
+                        locomotive_model_id,
+                        ProductPassportService.normalized_number(product_number),
+                    )
                     existing = existing_passports.get(root.omega_root_code)
                     if existing is None:
-                        existing = existing_by_identity.get(
-                            (locomotive_model_id, product_number)
-                        )
+                        existing = existing_by_identity.get(identity)
                     if existing and (
-                        insert_only or existing.commissioned_at is not None
+                        insert_only
+                        or existing.commissioned_at is not None
+                        or existing.selectively_imported
                     ):
                         result["skipped_existing"] += 1
                         if identities is not None:
@@ -270,6 +281,10 @@ class ProductPassportSyncService:
                                 root.omega_name,
                                 existing.id,
                             )
+                        continue
+
+                    if commissioned_at is None and selected_root is None:
+                        result["waiting_for_commissioning"] += 1
                         continue
 
                     if not apply:
@@ -314,6 +329,7 @@ class ProductPassportSyncService:
                         numbered_links=numbered_links,
                     )
                     passport.commissioned_at = commissioned_at
+                    passport.selectively_imported = selected_root is not None
                     async with async_session_maker() as session:
                         async with session.begin():
                             if insert_only:
@@ -330,8 +346,12 @@ class ProductPassportSyncService:
                                                 == locomotive_model_id
                                             )
                                             & (
-                                                ProductPassport.product_number
-                                                == product_number
+                                                func.regexp_replace(
+                                                    ProductPassport.product_number,
+                                                    r"^0+(?=[0-9]+$)",
+                                                    "",
+                                                )
+                                                == identity[1]
                                             ),
                                         )
                                     )
@@ -373,9 +393,7 @@ class ProductPassportSyncService:
                             numbered_links, locomotive_model_id, node
                         )
                     existing_passports[root.omega_root_code] = saved_passport
-                    existing_by_identity[(locomotive_model_id, product_number)] = (
-                        saved_passport
-                    )
+                    existing_by_identity[identity] = saved_passport
                     logger.info(
                         "Паспорт %s сохранён: ID%s, узлов %s",
                         root.omega_name,

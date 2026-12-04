@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 from collections import defaultdict
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from myapp.services.omega_services.product_passport_equipment_service import (
     ProductPassportEquipmentService,
@@ -49,7 +49,7 @@ async def add_missing_train_passport(session, model, number, incoming):
     existing = await session.scalar(
         select(ProductPassport.id).where(
             ProductPassport.train_model_id == model_id,
-            ProductPassport.product_number == number,
+            func.ltrim(ProductPassport.product_number, "0") == number.lstrip("0"),
         )
     )
     if existing:

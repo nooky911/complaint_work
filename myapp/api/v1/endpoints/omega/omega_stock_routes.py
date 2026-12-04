@@ -16,7 +16,7 @@ from myapp.schemas.omega.omega_stock import (
     OmegaOutboundInvoice,
     OmegaReceipt,
     OmegaStockFile,
-    OmegaStockFilterRequest,
+    OmegaStockDocumentFilterRequest,
     OmegaStockItem,
     OmegaStockWarehouse,
     OmegaStockCaseLinkRequest,
@@ -24,9 +24,8 @@ from myapp.schemas.omega.omega_stock import (
     OmegaStockCaseFilterRequest,
 )
 from myapp.services import CaseValidationError
-from myapp.services.omega_services.stock_case_link_service import StockCaseLinkService
 from myapp.services.omega_services.omega_stock_service import OmegaStockService
-
+from myapp.services.omega_services.stock_case_link_service import StockCaseLinkService
 
 router = APIRouter(prefix="/omega-stock", tags=["Склад Omega"])
 logger = logging.getLogger(__name__)
@@ -68,7 +67,13 @@ async def search_link_cases(
     response.headers["Cache-Control"] = "no-store"
     return await _read(
         StockCaseLinkService.list_cases(
-            session, user, request.filters, offset, limit, request.selected_ids, direction=request.direction
+            session,
+            user,
+            request.filters,
+            offset,
+            limit,
+            request.selected_ids,
+            direction=request.direction,
         )
     )
 
@@ -86,7 +91,9 @@ async def link_case_filter_options(
     """Возвращает значения только из случаев, которые пользователь может изменить"""
     response.headers["Cache-Control"] = "no-store"
     return await _read(
-        StockCaseLinkService.filter_options(session, user, column, request.filters, direction=request.direction)
+        StockCaseLinkService.filter_options(
+            session, user, column, request.filters, direction=request.direction
+        )
     )
 
 
@@ -181,7 +188,7 @@ async def get_documents(
 )
 async def search_documents(
     kind: StockKind,
-    request: OmegaStockFilterRequest,
+    request: OmegaStockDocumentFilterRequest,
     _user: Annotated[User, Depends(require_viewer_or_higher)],
     response: Response,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -202,6 +209,7 @@ async def search_documents(
             request.filters,
             sort_column,
             sort_direction,
+            content_filters=request.content_filters,
         )
     )
 
@@ -214,12 +222,16 @@ async def search_documents(
 async def get_document_filter_options(
     kind: StockKind,
     column: str,
-    request: OmegaStockFilterRequest,
+    request: OmegaStockDocumentFilterRequest,
     _user: Annotated[User, Depends(require_viewer_or_higher)],
     response: Response,
 ):
     response.headers["Cache-Control"] = "no-store"
-    return await _read(service.list_filter_options(kind, column, request.filters))
+    return await _read(
+        service.list_filter_options(
+            kind, column, request.filters, request.content_filters
+        )
+    )
 
 
 @router.get(

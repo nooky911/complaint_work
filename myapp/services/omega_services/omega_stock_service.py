@@ -7,7 +7,7 @@ from myapp.config import settings
 from myapp.database.base import async_session_maker
 from myapp.models.auxiliaries import OmegaStockSupplierName, RegionalCenter, Supplier
 from myapp.integrations.omega.stock_client import OmegaStockClient
-from myapp.integrations.omega.stock_queries import DOCUMENT_FILTER_COLUMNS
+from myapp.integrations.omega.stock_queries import DETAIL_FILTER_COLUMNS, DOCUMENT_FILTER_COLUMNS
 from myapp.schemas.omega.omega_stock import OmegaStockColumnFilter
 
 
@@ -119,6 +119,7 @@ class OmegaStockService:
         column_filters: dict[str, OmegaStockColumnFilter] | None = None,
         sort_column: str | None = None,
         sort_direction: str = "desc",
+        content_filters: dict[str, str] | None = None,
     ) -> list[dict]:
         """Возвращает документы с учётом поиска, фильтров и сортировки"""
         if date_from and date_to and date_from > date_to:
@@ -127,6 +128,7 @@ class OmegaStockService:
             raise ValueError(f"Неизвестная колонка сортировки: {sort_column}")
         if sort_direction not in ("asc", "desc"):
             raise ValueError("Неизвестное направление сортировки")
+        content = self._validated_content_filters(kind, content_filters)
         warehouses = await self.list_warehouses(kind)
         allowed = {warehouse["id"] for warehouse in warehouses}
         if warehouse_ids is not None and not set(warehouse_ids) <= allowed:
@@ -151,6 +153,7 @@ class OmegaStockService:
             sort_direction,
             display_warehouses,
             supplier_names,
+            content_filters=content,
         )
 
     @staticmethod
@@ -173,17 +176,26 @@ class OmegaStockService:
             result[column] = {"mode": selection.mode, "values": values}
         return result
 
+    @staticmethod
+    def _validated_content_filters(kind: str, filters: dict[str, str] | None) -> dict[str, str]:
+        """Проверяет, что поля входят в состав выбранного вида документов"""
+        if filters and filters.keys() - DETAIL_FILTER_COLUMNS[kind].keys():
+            raise ValueError("Недопустимое поле фильтра по содержанию")
+        return {key: value.strip() for key, value in (filters or {}).items() if value.strip()}
+
     async def list_filter_options(
         self,
         kind: str,
         column: str,
         column_filters: dict[str, OmegaStockColumnFilter],
+        content_filters: dict[str, str] | None = None,
     ) -> list[str | None]:
         """Возвращает доступные значения фильтра колонки"""
 
         if column not in DOCUMENT_FILTER_COLUMNS[kind]:
             raise ValueError(f"Неизвестная колонка фильтра: {column}")
         filters = self._validated_filters(kind, column_filters)
+        content = self._validated_content_filters(kind, content_filters)
         warehouses = await self.list_warehouses(kind)
         allowed_ids = sorted({warehouse["id"] for warehouse in warehouses})
         supplier_names, centers = await self._display_names()
@@ -195,6 +207,7 @@ class OmegaStockService:
             filters,
             self._warehouse_names(warehouses, centers, kind),
             supplier_names,
+            content_filters=content,
         )
 
     async def _document_available(self, kind: str, document_id: int) -> bool:

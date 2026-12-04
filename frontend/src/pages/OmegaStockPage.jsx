@@ -3,8 +3,10 @@ import { useState } from "react";
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ListFilter,
   RotateCcw,
   Truck,
   Warehouse,
@@ -12,7 +14,7 @@ import {
 import { useNavigate, useLocation } from "react-router-dom";
 
 import { StockDocumentTable } from "../components/omegaStock/StockDocumentTable";
-import { STOCK_DOCUMENT_TYPES } from "../constants/omegaStockConfig";
+import { STOCK_DOCUMENT_TYPES, STOCK_ITEM_COLUMNS } from "../constants/omegaStockConfig";
 import { useOmegaStockDocuments } from "../hooks/api/useOmegaStockApi";
 
 const ICONS = {
@@ -32,6 +34,10 @@ export default function OmegaStockPage() {
   const [page, setPage] = useState(1);
   const [expandedDocumentId, setExpandedDocumentId] = useState(null);
   const [filters, setFilters] = useState({});
+  const [contentOpen, setContentOpen] = useState(false);
+  const [contentDraft, setContentDraft] = useState({});
+  const [contentFilters, setContentFilters] = useState({});
+  const hasContentFilters = Object.keys(contentFilters).length > 0;
   const [sort, setSort] = useState(null);
   const selectedType = STOCK_DOCUMENT_TYPES.find((type) => type.key === kind);
   const {
@@ -39,7 +45,7 @@ export default function OmegaStockPage() {
     isLoading,
     isError,
     error,
-  } = useOmegaStockDocuments(kind, page, PAGE_SIZE, filters, sort);
+  } = useOmegaStockDocuments(kind, page, PAGE_SIZE, filters, sort, contentFilters);
   const documents = loadedDocuments.slice(0, PAGE_SIZE);
   const hasNextPage = loadedDocuments.length > PAGE_SIZE;
 
@@ -49,6 +55,9 @@ export default function OmegaStockPage() {
     setExpandedDocumentId(null);
     setFilters({});
     setSort(null);
+    setContentOpen(false);
+    setContentDraft({});
+    setContentFilters({});
   };
 
   const applySort = (column) => {
@@ -70,6 +79,17 @@ export default function OmegaStockPage() {
       else delete next[column];
       return next;
     });
+    setPage(1);
+    setExpandedDocumentId(null);
+  };
+
+  const applyContentFilters = (event) => {
+    event.preventDefault();
+    setContentFilters(Object.fromEntries(
+      Object.entries(contentDraft)
+        .map(([field, value]) => [field, value.trim()])
+        .filter(([, value]) => value),
+    ));
     setPage(1);
     setExpandedDocumentId(null);
   };
@@ -149,10 +169,12 @@ export default function OmegaStockPage() {
                     type="button"
                     onClick={() => {
                       setFilters({});
+                      setContentDraft({});
+                      setContentFilters({});
                       setPage(1);
                       setExpandedDocumentId(null);
                     }}
-                    disabled={Object.keys(filters).length === 0}
+                    disabled={Object.keys(filters).length === 0 && !hasContentFilters && !Object.values(contentDraft).some(Boolean)}
                     className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
@@ -160,13 +182,52 @@ export default function OmegaStockPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => selectKind(null)}
-                    className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                    onClick={() => setContentOpen((current) => !current)}
+                    aria-expanded={contentOpen}
+                    aria-controls="stock-content-filter"
+                    className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold ${
+                      contentOpen || hasContentFilters
+                        ? "border-indigo-200 bg-indigo-50 text-indigo-700"
+                        : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                    }`}
                   >
-                    Другой вид документов
+                    <ListFilter className="h-3.5 w-3.5" aria-hidden="true" />
+                    Фильтр по содержанию
+                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${contentOpen ? "rotate-180" : ""}`} aria-hidden="true" />
                   </button>
                 </div>
               </div>
+
+              <form
+                id="stock-content-filter"
+                hidden={!contentOpen}
+                onSubmit={applyContentFilters}
+                className="border-b border-slate-200 bg-slate-50 px-5 py-4"
+              >
+                <div className="flex flex-wrap items-end gap-3">
+                  {STOCK_ITEM_COLUMNS[kind].filter((column) => column.filterable).map((column) => (
+                    <label key={column.key} className="flex min-w-36 flex-1 flex-col gap-1 text-xs font-semibold text-slate-700">
+                      {column.title}
+                      <input
+                        type="text"
+                        maxLength={250}
+                        value={contentDraft[column.key] ?? ""}
+                        onChange={(event) => setContentDraft((current) => ({
+                          ...current,
+                          [column.key]: event.target.value,
+                        }))}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </label>
+                  ))}
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+                  >
+                    Применить
+                  </button>
+                </div>
+              </form>
 
               {isLoading ? (
                 <div className="flex h-56 items-center justify-center gap-3 text-xs font-black tracking-wider text-slate-400 uppercase">
@@ -188,6 +249,7 @@ export default function OmegaStockPage() {
                     )
                   }
                   filters={filters}
+                  contentFilters={contentFilters}
                   onFilterChange={applyFilter}
                   sort={sort}
                   onSortChange={applySort}

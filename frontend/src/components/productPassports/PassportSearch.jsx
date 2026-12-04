@@ -15,10 +15,11 @@ export function PassportSearch({
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef(null);
   const debouncedNumber = useDebouncedValue(number, 300);
-  const { data: passports = [], isFetching } = useProductPassportSearch(
+  const { data: passports = [], isFetching, isError } = useProductPassportSearch(
     selectedModelId,
     debouncedNumber,
     direction,
+    isOpen,
   );
 
   useEffect(() => {
@@ -80,26 +81,34 @@ export function PassportSearch({
             type="text"
             value={number}
             onChange={handleNumberChange}
-            onFocus={() => number.trim() && setIsOpen(true)}
+            onFocus={() => setIsOpen(true)}
+            onClick={() => setIsOpen(true)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setIsOpen(false);
+            }}
             disabled={!selectedModelId}
             placeholder={
               selectedModelId
-                ? "Начните вводить номер"
+                ? "Выберите или введите номер"
                 : "Сначала выберите модель"
             }
             autoComplete="off"
             className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 pr-10 text-sm font-bold text-slate-900 shadow-sm transition-all outline-none placeholder:font-normal placeholder:text-slate-400 focus:border-indigo-500 disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-400"
           />
           {isFetching ? (
-            <div className="absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
+            <div className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
           ) : (
-            <Search className="absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
           )}
         </div>
 
-        {isOpen && debouncedNumber.trim() && (
+        {isOpen && selectedModelId && (
           <div className="absolute top-full z-20 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
-            {passports.length ? (
+            {isError ? (
+              <div role="alert" className="px-3 py-4 text-center text-xs text-red-600">
+                Не удалось загрузить список паспортов
+              </div>
+            ) : passports.length ? (
               passports.map((passport) => (
                 <button
                   key={passport.id}
@@ -117,9 +126,13 @@ export function PassportSearch({
               ))
             ) : !isFetching ? (
               <div className="px-3 py-4 text-center text-xs font-medium text-slate-400">
-                Паспорт с таким номером не найден
+                {debouncedNumber.trim() ? "Паспорт с таким номером не найден" : "Нет паспортов для этой модели"}
               </div>
-            ) : null}
+            ) : (
+              <div role="status" className="px-3 py-4 text-center text-xs text-slate-400">
+                Загрузка паспортов…
+              </div>
+            )}
           </div>
         )}
       </div>

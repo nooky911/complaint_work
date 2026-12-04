@@ -1,4 +1,5 @@
 from datetime import date, datetime
+
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -58,6 +59,9 @@ class ProductPassport(Base):
     )
     omega_name: Mapped[str] = mapped_column(Text, nullable=False)
     commissioned_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    selectively_imported: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     imported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -1,8 +1,8 @@
 import { REPAIR_FIELDS_LABELS, SHARED_LABELS } from "../../constants/labels";
-import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useState } from "react";
+import { PassportDialog } from "./PassportDialog";
 import { PassportFiles } from "./PassportFiles";
-import { Loader2, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import {
   useIsMutating,
   useMutation,
@@ -76,9 +76,9 @@ export function PassportPositionHistory({ passportId, node }) {
         />
       )}
       {open && (
-        <PassportPositionDialog
+        <PassportDialog
           title="История изменений"
-          node={node}
+          subtitle={passportNodeSubtitle(node)}
           wide
           onClose={() => setOpen(false)}
         >
@@ -139,7 +139,7 @@ export function PassportPositionHistory({ passportId, node }) {
               </tbody>
             </table>
           )}
-        </PassportPositionDialog>
+        </PassportDialog>
       )}
     </div>
   );
@@ -219,10 +219,10 @@ export function PassportCorrectionButton({
         Исправить паспорт
       </button>
       {open && (
-        <PassportPositionDialog
+        <PassportDialog
           title={title}
           closeOnDismiss={!caseContext || !!caseContext.case_id}
-          node={loading || removed.isError ? null : node}
+          subtitle={loading || removed.isError ? null : passportNodeSubtitle(node)}
           onClose={() => {
             if (!saving) setOpen(false);
           }}
@@ -249,7 +249,7 @@ export function PassportCorrectionButton({
               </p>
             )}
           </div>
-        </PassportPositionDialog>
+        </PassportDialog>
       )}
     </>
   );
@@ -487,66 +487,6 @@ function PassportCorrectionForm({
 }
 
 /** Удерживает фокус в окне позиции и возвращает его после закрытия */
-function PassportPositionDialog({
-  title,
-  node,
-  wide,
-  closeOnDismiss = true,
-  onClose,
-  children,
-}) {
-  const dialogRef = useRef(null);
-  const titleId = useId();
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-  return createPortal(
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (closeOnDismiss) onClose();
-      }}
-      onClick={(event) => {
-        if (closeOnDismiss && event.target === event.currentTarget) onClose();
-      }}
-      className={`m-auto w-[calc(100%-2rem)] ${wide ? "max-w-6xl" : "max-w-md"} overflow-hidden rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-900/60 backdrop:backdrop-blur-sm`}
-    >
-      <div className="flex max-h-[85dvh] flex-col">
-        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 bg-slate-50 px-5 py-4">
-          <div className="min-w-0">
-            <h2 id={titleId} className="text-lg font-bold">
-              {title}
-            </h2>
-            {node && (
-              <p className="mt-1 text-sm text-black">
-                {node.tree_name || node.full_name} · №{" "}
-                {node.serial_number || "—"}
-              </p>
-            )}
-          </div>
-          <button
-            type="button"
-            autoFocus
-            aria-label="Закрыть окно"
-            onClick={onClose}
-            className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-slate-200 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-500"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-        <div className="min-h-0 overflow-auto overscroll-contain">
-          {children}
-        </div>
-      </div>
-    </dialog>,
-    document.body,
-  );
-}
-
 /** Показывает одно изменение позиции отдельной строкой истории */
 function HistoryRow({
   event,
@@ -653,4 +593,8 @@ function HistoryEquipment({ state }) {
       )}
     </div>
   );
+}
+
+function passportNodeSubtitle(node) {
+  return node ? `${node.tree_name || node.full_name} · № ${node.serial_number || "—"}` : null;
 }

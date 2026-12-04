@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 
@@ -14,6 +14,14 @@ class OmegaStockFilterRequest(BaseModel):
     """Набор фильтров для поиска складских документов"""
 
     filters: dict[str, OmegaStockColumnFilter] = Field(default_factory=dict)
+
+
+class OmegaStockDocumentFilterRequest(OmegaStockFilterRequest):
+    """Фильтры полей документа и строк его состава"""
+
+    content_filters: dict[str, Annotated[str, Field(max_length=250)]] = Field(
+        default_factory=dict, max_length=5
+    )
 
 
 class OmegaStockCaseFilterRequest(OmegaStockFilterRequest):

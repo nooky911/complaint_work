@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 from pydantic import BaseModel, ConfigDict, Field
 
 from myapp.schemas.cases import PassportLinkInput
@@ -32,6 +32,21 @@ class ProductPassportModelResponse(BaseModel):
 
     id: int
     name: str
+
+
+class SelectivePassportCandidate(BaseModel):
+    """Доступный для загрузки паспорт из Omega"""
+
+    root_code: int
+    omega_name: str
+
+
+class SelectivePassportRequest(BaseModel):
+    """Выбранная модель и корень паспорта для загрузки"""
+
+    direction: Literal["loco", "train"]
+    model_id: int = Field(gt=0)
+    root_code: int = Field(gt=0)
 
 
 class ProductPassportSearchItem(BaseModel):

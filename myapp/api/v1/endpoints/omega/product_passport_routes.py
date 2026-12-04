@@ -33,6 +33,8 @@ from myapp.schemas.omega.product_passports import (
     ProductPassportModelResponse,
     ProductPassportResponse,
     ProductPassportSearchItem,
+    SelectivePassportCandidate,
+    SelectivePassportRequest,
 )
 from myapp.services import CaseValidationError
 from myapp.services.omega_services.passport_history_service import (
@@ -52,7 +54,11 @@ from myapp.services.omega_services.product_passport_service import (
     ProductPassportService,
 )
 from myapp.services.omega_services.product_passport_scheduler import (
+    PassportSyncBusyError,
+    import_selective_passport,
     manual_passport_sync_status,
+    selective_passport_candidates,
+    selective_passport_models,
     start_manual_passport_sync,
 )
 
@@ -107,12 +113,12 @@ async def get_product_passport_models(
 async def search_product_passports(
     session: Annotated[AsyncSession, Depends(get_db)],
     _user: Annotated[User, Depends(require_viewer_or_higher)],
-    product_number: Annotated[str, Query(min_length=1, max_length=50)],
+    product_number: Annotated[str, Query(max_length=50)] = "",
     direction: Literal["loco", "train"] = "loco",
     model_id: Annotated[int | None, Query(ge=1)] = None,
     locomotive_model_id: Annotated[int | None, Query(ge=1)] = None,
 ):
-    """Ищет до двадцати доступных паспортов по модели и началу номера"""
+    """Возвращает до двадцати паспортов выбранной модели с поиском по номеру"""
     selected_model = model_id or (locomotive_model_id if direction == "loco" else None)
     if selected_model is None:
         raise HTTPException(422, "Выберите модель")
@@ -142,6 +148,71 @@ async def get_passport_sync_status(
 ):
     """Возвращает результат последнего ручного обновления паспортов"""
     return manual_passport_sync_status()
+
+
+@router.get(
+    "/selective-import/models", response_model=list[ProductPassportModelResponse]
+)
+async def get_selective_import_models(
+    _admin: Annotated[User, Depends(require_superadmin)],
+    direction: Literal["loco", "train"],
+):
+    """Возвращает модели для выборочной загрузки"""
+    return await selective_passport_models(direction)
+
+
+@router.get(
+    "/selective-import/candidates", response_model=list[SelectivePassportCandidate]
+)
+async def get_selective_import_candidates(
+    _admin: Annotated[User, Depends(require_superadmin)],
+    direction: Literal["loco", "train"],
+    model_id: Annotated[int, Query(gt=0)],
+):
+    """Возвращает только отсутствующие паспорта выбранной модели"""
+    if not settings.OMEGA_SYNC_ENABLED:
+        raise HTTPException(503, "Загрузка паспортов из Омеги отключена")
+    try:
+        candidates = await selective_passport_candidates(direction, model_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Не удалось получить паспорта из Омеги")
+        raise HTTPException(
+            502, "Не удалось получить список паспортов из Омеги"
+        ) from exc
+    return [
+        SelectivePassportCandidate(
+            root_code=root.omega_root_code, omega_name=root.omega_name
+        )
+        for _, root in candidates
+    ]
+
+
+@router.post("/selective-import", status_code=204)
+async def upload_selective_passport(
+    payload: SelectivePassportRequest,
+    _admin: Annotated[User, Depends(require_superadmin)],
+):
+    """Загружает один отсутствующий паспорт без ожидания данных УЛ"""
+    if not settings.OMEGA_SYNC_ENABLED:
+        raise HTTPException(503, "Загрузка паспортов из Омеги отключена")
+    try:
+        added = await import_selective_passport(
+            payload.direction, payload.model_id, payload.root_code
+        )
+    except PassportSyncBusyError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Не удалось выборочно загрузить паспорт из Омеги")
+        raise HTTPException(502, "Не удалось загрузить паспорт из Омеги") from exc
+    if not added:
+        raise HTTPException(
+            409, "Паспорт уже загружен или больше недоступен. Выберите другой"
+        )
+    return Response(status_code=204)
 
 
 @router.get(
@@ -331,9 +402,16 @@ async def correct_removed_passport_instance(
 ):
     """Исправляет снятый экземпляр с проверкой редакции случая"""
     await _check_passport_editor(session, passport_id, actor)
-    return await _passport_file_result(PassportHistoryService.correct_removed_instance(
-        session, passport_id, node_id, case_id, data.model_dump(exclude_unset=True), actor
-    ))
+    return await _passport_file_result(
+        PassportHistoryService.correct_removed_instance(
+            session,
+            passport_id,
+            node_id,
+            case_id,
+            data.model_dump(exclude_unset=True),
+            actor,
+        )
+    )
 
 
 @router.get("/{passport_id}/nodes/{node_id}/files")
@@ -380,7 +458,14 @@ async def upload_passport_node_files(
     await _check_passport_editor(session, passport_id, actor)
     return await _passport_file_result(
         PassportFileService.upload(
-            session, passport_id, node_id, files, actor, instance_key, event_id, side,
+            session,
+            passport_id,
+            node_id,
+            files,
+            actor,
+            instance_key,
+            event_id,
+            side,
             expected_version=expected_version,
         )
     )

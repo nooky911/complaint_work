@@ -17,6 +17,7 @@ export const useProductPassportSearch = (
   modelId,
   productNumber,
   direction = "loco",
+  enabled = true,
 ) =>
   useQuery({
     queryKey: [
@@ -27,7 +28,7 @@ export const useProductPassportSearch = (
       productNumber,
     ],
     queryFn: () => searchProductPassports(modelId, productNumber, direction),
-    enabled: Boolean(modelId && productNumber.trim()),
+    enabled: Boolean(modelId && enabled),
     staleTime: 60 * 1000,
   });
 

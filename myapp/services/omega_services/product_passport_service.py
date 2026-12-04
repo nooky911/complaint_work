@@ -5,7 +5,9 @@ from sqlalchemy.orm import joinedload, selectinload
 
 from myapp.models.auxiliaries import LocomotiveModel
 from myapp.train.models.train_models import TrainModel
-from myapp.train.services.equipment_service import equipment_details as train_equipment_details
+from myapp.train.services.equipment_service import (
+    equipment_details as train_equipment_details,
+)
 from myapp.models.product_passports import (
     ProductPassport,
     ProductPassportEvent,
@@ -82,6 +84,15 @@ class ProductPassportService:
         return masks
 
     @staticmethod
+    def normalized_number(number: str) -> str:
+        """Сравнивает числовые номера с ведущими нулями и без них"""
+        return (
+            number.lstrip("0") or "0"
+            if number.isascii() and number.isdigit()
+            else number
+        )
+
+    @staticmethod
     async def get_models(
         session: AsyncSession,
         direction: str = "loco",
@@ -103,7 +114,12 @@ class ProductPassportService:
         statement = (
             select(LocomotiveModel.id, LocomotiveModel.locomotive_model_name)
             .join(ProductPassport)
-            .where(ProductPassport.commissioned_at.is_not(None))
+            .where(
+                or_(
+                    ProductPassport.commissioned_at.is_not(None),
+                    ProductPassport.selectively_imported,
+                )
+            )
             .distinct()
             .order_by(LocomotiveModel.locomotive_model_name)
         )
@@ -121,11 +137,8 @@ class ProductPassportService:
         limit: int = 20,
         direction: str = "loco",
     ) -> list[ProductPassportSearchItem]:
-        """Ищет паспорта по модели и началу номера локомотива"""
+        """Возвращает паспорта модели и при вводе фильтрует их по началу номера"""
         normalized_number = product_number.strip()
-        if not normalized_number:
-            return []
-
         escaped_number = (
             normalized_number.replace("\\", "\\\\")
             .replace("%", "\\%")
@@ -140,15 +153,19 @@ class ProductPassportService:
                     else ProductPassport.locomotive_model_id
                 )
                 == locomotive_model_id,
-                ProductPassport.product_number.ilike(f"{escaped_number}%", escape="\\"),
                 or_(
                     ProductPassport.train_model_id.is_not(None),
                     ProductPassport.commissioned_at.is_not(None),
+                    ProductPassport.selectively_imported,
                 ),
             )
             .order_by(ProductPassport.product_number)
             .limit(limit)
         )
+        if escaped_number:
+            statement = statement.where(
+                ProductPassport.product_number.ilike(f"{escaped_number}%", escape="\\")
+            )
         passports = (await session.scalars(statement)).all()
         return [
             ProductPassportSearchItem(
@@ -179,7 +196,10 @@ class ProductPassportService:
                     ProductPassport.train_model_id.is_not(None),
                     and_(
                         ProductPassport.locomotive_model_id.is_not(None),
-                        ProductPassport.commissioned_at.is_not(None),
+                        or_(
+                            ProductPassport.commissioned_at.is_not(None),
+                            ProductPassport.selectively_imported,
+                        ),
                     ),
                 ),
             )

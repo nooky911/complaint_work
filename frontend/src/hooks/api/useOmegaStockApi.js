@@ -9,9 +9,9 @@ import {
   getStockLinkCaseFilterOptions,
 } from "../../api/omegaStock";
 
-export const useOmegaStockDocuments = (kind, page, pageSize, filters, sort) =>
+export const useOmegaStockDocuments = (kind, page, pageSize, filters, sort, contentFilters) =>
   useQuery({
-    queryKey: ["omega-stock", "documents", kind, page, pageSize, filters, sort],
+    queryKey: ["omega-stock", "documents", kind, page, pageSize, filters, sort, contentFilters],
     queryFn: () =>
       getOmegaStockDocuments(
         kind,
@@ -19,6 +19,7 @@ export const useOmegaStockDocuments = (kind, page, pageSize, filters, sort) =>
         pageSize + 1,
         filters,
         sort,
+        contentFilters,
       ),
     enabled: Boolean(kind),
   });
@@ -30,6 +31,7 @@ export const useOmegaStockFilterOptions = (
   enabled,
   caseSelection = false,
   direction = "loco",
+  contentFilters,
 ) => {
   const { user } = useAuth();
   return useQuery({
@@ -40,13 +42,14 @@ export const useOmegaStockFilterOptions = (
       column,
       filters,
       caseSelection,
+      contentFilters,
       caseSelection ? user?.id : null,
       caseSelection ? direction : null,
     ],
     queryFn: () =>
       caseSelection
         ? getStockLinkCaseFilterOptions(column, filters, direction)
-        : getOmegaStockFilterOptions(kind, column, filters),
+        : getOmegaStockFilterOptions(kind, column, filters, contentFilters),
     enabled: Boolean(kind && column && enabled),
     staleTime: 0,
   });

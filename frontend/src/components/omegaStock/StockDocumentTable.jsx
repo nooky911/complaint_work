@@ -12,6 +12,7 @@ export function StockDocumentTable({
   expandedDocumentId,
   onSelect,
   filters,
+  contentFilters,
   onFilterChange,
   sort,
   onSortChange,
@@ -39,6 +40,7 @@ export function StockDocumentTable({
                       kind={kind}
                       column={column}
                       filters={filters}
+                      contentFilters={contentFilters}
                       onChange={(selection) =>
                         onFilterChange(column.key, selection)
                       }

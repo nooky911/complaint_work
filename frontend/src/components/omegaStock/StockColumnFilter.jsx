@@ -22,6 +22,7 @@ export function StockColumnFilter({
   children,
   caseSelection = false,
   direction = "loco",
+  contentFilters,
 }) {
   const buttonRef = useRef(null);
   const [open, setOpen] = useState(false);
@@ -45,6 +46,7 @@ export function StockColumnFilter({
     open,
     caseSelection,
     direction,
+    contentFilters,
   );
   const options = useMemo(
     () =>

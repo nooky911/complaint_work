@@ -1,12 +1,14 @@
 import { SectionPageHeader } from "../components/shared/SectionPageHeader";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BookOpenText, RefreshCw, SearchX } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api from "../api/api";
+import { useToast } from "../hooks/useToast";
 import { useAuth } from "../context/AuthContext";
 import { formatApiError } from "../utils/formatters";
 
+import { SelectivePassportImportButton } from "../components/productPassports/SelectivePassportImport";
 import { PassportSearch } from "../components/productPassports/PassportSearch";
 import { PassportTree } from "../components/productPassports/PassportTree";
 import {
@@ -14,11 +16,14 @@ import {
   useProductPassportModels,
 } from "../hooks/api/index.jsx";
 
+const syncButtonClassName = "flex items-center gap-2 rounded-lg bg-[#0064fe] px-4 py-2 text-sm font-medium text-white transition-all hover:bg-blue-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50";
 const syncKey = ["passport-sync-status"];
 const syncPath = "/product-passports/sync";
 
 function PassportSyncButton() {
   const queryClient = useQueryClient();
+  const { showSuccess, showError } = useToast();
+  const notifyOnCompletion = useRef(false);
   const status = useQuery({
     queryKey: syncKey,
     queryFn: async () => (await api.get(syncPath)).data,
@@ -26,7 +31,11 @@ function PassportSyncButton() {
   });
   const start = useMutation({
     mutationFn: async () => (await api.post(syncPath)).data,
-    onSuccess: (data) => queryClient.setQueryData(syncKey, data),
+    onSuccess: async (data) => {
+      await queryClient.cancelQueries({ queryKey: syncKey });
+      notifyOnCompletion.current = true;
+      queryClient.setQueryData(syncKey, data);
+    },
   });
   const result = status.data;
   useEffect(() => {
@@ -36,21 +45,25 @@ function PassportSyncButton() {
     ]) {
       queryClient.invalidateQueries({ queryKey });
     }
-  }, [result, queryClient]);
+    if (!notifyOnCompletion.current) return;
+    notifyOnCompletion.current = false;
+    const loco = result.results?.loco;
+    const train = result.results?.train;
+    if (!loco || !train || loco.failed || train.errors || train.busy) {
+      showError("Обновление паспортов завершилось с ошибками");
+    } else {
+      showSuccess(`Добавлено паспортов: ${(loco.imported ?? 0) + (train.added ?? 0)}`);
+    }
+  }, [result, queryClient, showSuccess, showError]);
 
   const running = start.isPending || result?.status === "running";
-  const loco = result?.results?.loco;
-  const train = result?.results?.train;
-  const failed = result?.status === "finished" && (
-    !loco || !train || loco.failed || train.errors || train.busy
-  );
   return (
     <div className="flex flex-col items-end gap-1">
       <button
         type="button"
         onClick={() => start.mutate()}
         disabled={running || status.isPending}
-        className="flex items-center gap-2 rounded-lg bg-[#0064fe] px-4 py-2 text-sm font-medium text-white transition-all hover:bg-blue-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+        className={syncButtonClassName}
       >
         <RefreshCw className={`h-4 w-4${running ? " animate-spin" : ""}`} aria-hidden="true" />
         {running ? "Обновление…" : "Обновить"}
@@ -63,13 +76,7 @@ function PassportSyncButton() {
         <p role="alert" className="text-right text-xs text-red-600">
           Не удалось проверить состояние обновления
         </p>
-      ) : result?.status === "finished" && (
-        <p role="status" className={`text-right text-xs ${failed ? "text-red-600" : "text-slate-500"}`}>
-          {failed
-            ? `Обновление завершилось с ошибками. Добавлено паспортов: ${(loco?.imported ?? 0) + (train?.added ?? 0)}`
-            : `Добавлено паспортов: ${(loco?.imported ?? 0) + (train?.added ?? 0)}`}
-        </p>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -115,8 +122,9 @@ export default function ProductPassportsPage({ direction = "loco" }) {
                 </p>
               </div>
               {user?.role === "superadmin" && (
-                <div className="ml-auto">
+                <div className="ml-auto flex flex-wrap items-start gap-2">
                   <PassportSyncButton />
+                  <SelectivePassportImportButton key={direction} direction={direction} buttonClassName={syncButtonClassName} />
                 </div>
               )}
             </div>

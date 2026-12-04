@@ -1,9 +1,10 @@
 import bz2
 import re
-import oracledb
 from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
 from typing import Any, Generator
+
+import oracledb
 
 from myapp.config import settings
 from myapp.constants.omega.omega_stock_constants import (
@@ -11,6 +12,8 @@ from myapp.constants.omega.omega_stock_constants import (
     OMEGA_STOCK_WITH_USOE,
 )
 from myapp.integrations.omega.stock_queries import (
+    DETAIL_FILTER_COLUMNS,
+    DETAIL_ORDER_BY,
     DETAIL_QUERIES,
     DOCUMENT_FILTER_COLUMNS,
     DOCUMENT_QUERIES,
@@ -83,6 +86,7 @@ class OmegaStockClient:
         sort_direction: str = "desc",
         warehouse_names: dict[int, str] | None = None,
         supplier_names: dict[str, str] | None = None,
+        content_filters: dict[str, str] | None = None,
     ) -> list[dict[str, Any]]:
         """Читает страницу документов по складам и датам"""
         if not warehouse_ids:
@@ -119,6 +123,10 @@ class OmegaStockClient:
             supplier_names or {},
             parameters,
         )
+        if content_filters:
+            conditions.append(
+                self._content_condition(kind, content_filters, parameters)
+            )
         where = " AND ".join(conditions) if conditions else "1=1"
         if sort_column is None:
             sort_expression = f'd."{date_column}"'
@@ -135,6 +143,23 @@ class OmegaStockClient:
         """
         with self._get_connection() as connection:
             return self._fetch_all(connection, sql, **parameters)
+
+    @staticmethod
+    def _content_condition(
+        kind: str,
+        filters: dict[str, str],
+        parameters: dict[str, Any],
+    ) -> str:
+        """Проверяет все условия в одной строке состава документа"""
+        columns = DETAIL_FILTER_COLUMNS[kind]
+        conditions = []
+        for field, value in filters.items():
+            expression = columns[field]
+            key = f"p_content_{field}"
+            parameters[key] = value
+            conditions.append(f"INSTR(UPPER({expression}), UPPER(:{key})) > 0")
+        detail_sql = DETAIL_QUERIES[kind].format(document_id="d.DOCUMENT_ID")
+        return f"EXISTS ({detail_sql} AND {' AND '.join(conditions)})"
 
     @staticmethod
     def _filter_expression(kind: str, column: str) -> str:
@@ -254,6 +279,7 @@ class OmegaStockClient:
         filters: dict[str, dict[str, Any]],
         warehouse_names: dict[int, str] | None = None,
         supplier_names: dict[str, str] | None = None,
+        content_filters: dict[str, str] | None = None,
     ) -> list[str | None]:
         """Возвращает значения колонки среди документов, прошедших остальные фильтры."""
         if not warehouse_ids:
@@ -273,6 +299,10 @@ class OmegaStockClient:
             parameters,
         )
         conditions = self._column_conditions(kind, filters, parameters, column)
+        if content_filters:
+            conditions.append(
+                self._content_condition(kind, content_filters, parameters)
+            )
         where = " AND ".join(conditions) if conditions else "1=1"
         expression = self._filter_expression(kind, column)
         sql = f"""
@@ -325,7 +355,8 @@ class OmegaStockClient:
         with self._get_connection() as connection:
             return self._fetch_all(
                 connection,
-                DETAIL_QUERIES[kind],
+                DETAIL_QUERIES[kind].format(document_id=":p_document_id")
+                + f" ORDER BY {DETAIL_ORDER_BY[kind]}",
                 p_document_id=document_id,
             )
 

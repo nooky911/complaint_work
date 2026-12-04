@@ -6,10 +6,11 @@ export const getOmegaStockDocuments = async (
   limit = 50,
   filters = {},
   sort = null,
+  contentFilters = {},
 ) => {
   const response = await api.post(
     `/omega-stock/documents/${kind}/search`,
-    { filters },
+    { filters, content_filters: contentFilters },
     {
       params: {
         offset,
@@ -28,10 +29,11 @@ export const getOmegaStockFilterOptions = async (
   kind,
   column,
   filters = {},
+  contentFilters = {},
 ) => {
   const response = await api.post(
     `/omega-stock/documents/${kind}/filter-options/${column}`,
-    { filters },
+    { filters, content_filters: contentFilters },
   );
   return response.data;
 };
