@@ -189,10 +189,13 @@ class OmegaStockService:
         column: str,
         column_filters: dict[str, OmegaStockColumnFilter],
         content_filters: dict[str, str] | None = None,
+        *,
+        content_column: bool = False,
     ) -> list[str | None]:
         """Возвращает доступные значения фильтра колонки"""
 
-        if column not in DOCUMENT_FILTER_COLUMNS[kind]:
+        allowed_columns = DETAIL_FILTER_COLUMNS if content_column else DOCUMENT_FILTER_COLUMNS
+        if column not in allowed_columns[kind]:
             raise ValueError(f"Неизвестная колонка фильтра: {column}")
         filters = self._validated_filters(kind, column_filters)
         content = self._validated_content_filters(kind, content_filters)
@@ -208,6 +211,7 @@ class OmegaStockService:
             self._warehouse_names(warehouses, centers, kind),
             supplier_names,
             content_filters=content,
+            content_column=content_column,
         )
 
     async def _document_available(self, kind: str, document_id: int) -> bool:

@@ -234,6 +234,27 @@ async def get_document_filter_options(
     )
 
 
+@router.post(
+    "/documents/{kind}/content-filter-options/{column}",
+    response_model=list[str],
+    summary="Получить значения из состава складских документов",
+)
+async def get_content_filter_options(
+    kind: StockKind,
+    column: str,
+    request: OmegaStockDocumentFilterRequest,
+    _user: Annotated[User, Depends(require_viewer_or_higher)],
+    response: Response,
+):
+    """Возвращает значения из строк состава с учётом остальных фильтров"""
+    response.headers["Cache-Control"] = "no-store"
+    return await _read(
+        service.list_filter_options(
+            kind, column, request.filters, request.content_filters, content_column=True,
+        )
+    )
+
+
 @router.get(
     "/documents/{kind}/{document_id}/items",
     response_model=list[OmegaStockItem],

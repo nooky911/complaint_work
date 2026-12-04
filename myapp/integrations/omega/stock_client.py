@@ -12,6 +12,7 @@ from myapp.constants.omega.omega_stock_constants import (
     OMEGA_STOCK_WITH_USOE,
 )
 from myapp.integrations.omega.stock_queries import (
+    DETAIL_DOCUMENT_KEYS,
     DETAIL_FILTER_COLUMNS,
     DETAIL_ORDER_BY,
     DETAIL_QUERIES,
@@ -145,21 +146,32 @@ class OmegaStockClient:
             return self._fetch_all(connection, sql, **parameters)
 
     @staticmethod
-    def _content_condition(
+    def _content_conditions(
         kind: str,
         filters: dict[str, str],
         parameters: dict[str, Any],
-    ) -> str:
-        """Проверяет все условия в одной строке состава документа"""
-        columns = DETAIL_FILTER_COLUMNS[kind]
+        except_column: str | None = None,
+    ) -> list[str]:
+        """Сравнивает выбранные значения с колонками одной строки состава"""
         conditions = []
         for field, value in filters.items():
-            expression = columns[field]
+            if field == except_column:
+                continue
+            expression = DETAIL_FILTER_COLUMNS[kind][field]
             key = f"p_content_{field}"
             parameters[key] = value
-            conditions.append(f"INSTR(UPPER({expression}), UPPER(:{key})) > 0")
-        detail_sql = DETAIL_QUERIES[kind].format(document_id="d.DOCUMENT_ID")
-        return f"EXISTS ({detail_sql} AND {' AND '.join(conditions)})"
+            conditions.append(f"TRIM({expression}) = :{key}")
+        return conditions
+
+    @classmethod
+    def _content_condition(
+        cls, kind: str, filters: dict[str, str], parameters: dict[str, Any],
+    ) -> str:
+        """Проверяет все условия в одной строке состава документа"""
+        conditions = cls._content_conditions(kind, filters, parameters)
+        scope = f"WHERE {DETAIL_DOCUMENT_KEYS[kind]} = d.DOCUMENT_ID AND "
+        detail_sql = DETAIL_QUERIES[kind].format(scope=scope + " AND ".join(conditions))
+        return f"EXISTS ({detail_sql})"
 
     @staticmethod
     def _filter_expression(kind: str, column: str) -> str:
@@ -280,6 +292,8 @@ class OmegaStockClient:
         warehouse_names: dict[int, str] | None = None,
         supplier_names: dict[str, str] | None = None,
         content_filters: dict[str, str] | None = None,
+        *,
+        content_column: bool = False,
     ) -> list[str | None]:
         """Возвращает значения колонки среди документов, прошедших остальные фильтры."""
         if not warehouse_ids:
@@ -298,19 +312,35 @@ class OmegaStockClient:
             supplier_names or {},
             parameters,
         )
-        conditions = self._column_conditions(kind, filters, parameters, column)
-        if content_filters:
-            conditions.append(
-                self._content_condition(kind, content_filters, parameters)
+        except_column = None if content_column else column
+        conditions = self._column_conditions(kind, filters, parameters, except_column)
+        if content_column:
+            conditions.extend(
+                self._content_conditions(kind, content_filters or {}, parameters, column)
             )
-        where = " AND ".join(conditions) if conditions else "1=1"
-        expression = self._filter_expression(kind, column)
-        sql = f"""
-            SELECT DISTINCT {expression} AS FILTER_VALUE
-            FROM ({base_sql}) d
-            WHERE {where}
-            ORDER BY FILTER_VALUE NULLS FIRST
-        """
+            expression = f"TRIM({DETAIL_FILTER_COLUMNS[kind][column]})"
+            conditions.append(f"{expression} IS NOT NULL")
+            scope = (
+                f"JOIN ({base_sql}) d ON d.DOCUMENT_ID = {DETAIL_DOCUMENT_KEYS[kind]} "
+                f"WHERE {' AND '.join(conditions)}"
+            )
+            details = DETAIL_QUERIES[kind].format(scope=scope)
+            sql = f"""
+                SELECT DISTINCT TRIM(items."{column.upper()}") AS FILTER_VALUE
+                FROM ({details}) items
+                ORDER BY FILTER_VALUE
+            """
+        else:
+            if content_filters:
+                conditions.append(self._content_condition(kind, content_filters, parameters))
+            where = " AND ".join(conditions) if conditions else "1=1"
+            expression = self._filter_expression(kind, column)
+            sql = f"""
+                SELECT DISTINCT {expression} AS FILTER_VALUE
+                FROM ({base_sql}) d
+                WHERE {where}
+                ORDER BY FILTER_VALUE NULLS FIRST
+            """
         with self._get_connection() as connection:
             return [
                 row["filter_value"]
@@ -355,7 +385,7 @@ class OmegaStockClient:
         with self._get_connection() as connection:
             return self._fetch_all(
                 connection,
-                DETAIL_QUERIES[kind].format(document_id=":p_document_id")
+                DETAIL_QUERIES[kind].format(scope=f"WHERE {DETAIL_DOCUMENT_KEYS[kind]} = :p_document_id")
                 + f" ORDER BY {DETAIL_ORDER_BY[kind]}",
                 p_document_id=document_id,
             )

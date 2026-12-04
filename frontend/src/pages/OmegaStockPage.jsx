@@ -15,7 +15,8 @@ import { useNavigate, useLocation } from "react-router-dom";
 
 import { StockDocumentTable } from "../components/omegaStock/StockDocumentTable";
 import { STOCK_DOCUMENT_TYPES, STOCK_ITEM_COLUMNS } from "../constants/omegaStockConfig";
-import { useOmegaStockDocuments } from "../hooks/api/useOmegaStockApi";
+import { SearchableSelect } from "../components/inputs/index.jsx";
+import { useOmegaStockDocuments, useOmegaStockFilterOptions } from "../hooks/api/useOmegaStockApi";
 
 const ICONS = {
   receipts: ArrowDownToLine,
@@ -23,6 +24,32 @@ const ICONS = {
   outbound: ArrowUpFromLine,
 };
 const PAGE_SIZE = 50;
+
+function StockContentSelect({ kind, column, filters, draft, onChange }) {
+  const [opened, setOpened] = useState(false);
+  const otherValues = { ...draft };
+  delete otherValues[column.key];
+  const { data = [], isFetching, isError, refetch } = useOmegaStockFilterOptions(
+    kind, column.key, filters, opened, false, undefined, otherValues, true,
+  );
+  const value = draft[column.key] ?? null;
+  const values = value && !data.includes(value) ? [value, ...data] : data;
+  return (
+    <SearchableSelect
+      className="min-w-36 flex-1"
+      label={column.title}
+      placeholder="Выберите или найдите"
+      options={values.map((name) => ({ id: name, name }))}
+      value={value}
+      onChange={onChange}
+      onOpen={() => setOpened(true)}
+      isLoading={isFetching}
+      loadError={isError}
+      loadErrorMessage="Не удалось загрузить значения"
+      onRetry={() => refetch()}
+    />
+  );
+}
 
 export default function OmegaStockPage() {
   const navigate = useNavigate();
@@ -85,11 +112,7 @@ export default function OmegaStockPage() {
 
   const applyContentFilters = (event) => {
     event.preventDefault();
-    setContentFilters(Object.fromEntries(
-      Object.entries(contentDraft)
-        .map(([field, value]) => [field, value.trim()])
-        .filter(([, value]) => value),
-    ));
+    setContentFilters(contentDraft);
     setPage(1);
     setExpandedDocumentId(null);
   };
@@ -198,36 +221,37 @@ export default function OmegaStockPage() {
                 </div>
               </div>
 
-              <form
-                id="stock-content-filter"
-                hidden={!contentOpen}
-                onSubmit={applyContentFilters}
-                className="border-b border-slate-200 bg-slate-50 px-5 py-4"
-              >
-                <div className="flex flex-wrap items-end gap-3">
-                  {STOCK_ITEM_COLUMNS[kind].filter((column) => column.filterable).map((column) => (
-                    <label key={column.key} className="flex min-w-36 flex-1 flex-col gap-1 text-xs font-semibold text-slate-700">
-                      {column.title}
-                      <input
-                        type="text"
-                        maxLength={250}
-                        value={contentDraft[column.key] ?? ""}
-                        onChange={(event) => setContentDraft((current) => ({
-                          ...current,
-                          [column.key]: event.target.value,
-                        }))}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900 focus:border-indigo-500 focus:outline-none"
+              {contentOpen && (
+                <form
+                  id="stock-content-filter"
+                  onSubmit={applyContentFilters}
+                  className="border-b border-slate-200 bg-slate-50 px-5 py-4"
+                >
+                  <div className="flex flex-wrap items-center gap-3">
+                    {STOCK_ITEM_COLUMNS[kind].filter((column) => column.filterable).map((column) => (
+                      <StockContentSelect
+                        key={column.key}
+                        kind={kind}
+                        column={column}
+                        filters={filters}
+                        draft={contentDraft}
+                        onChange={(value) => setContentDraft((current) => {
+                          const next = { ...current };
+                          if (value) next[column.key] = value;
+                          else delete next[column.key];
+                          return next;
+                        })}
                       />
-                    </label>
-                  ))}
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
-                  >
-                    Применить
-                  </button>
-                </div>
-              </form>
+                    ))}
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+                    >
+                      Применить
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {isLoading ? (
                 <div className="flex h-56 items-center justify-center gap-3 text-xs font-black tracking-wider text-slate-400 uppercase">

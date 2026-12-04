@@ -19,7 +19,7 @@ class OmegaStockFilterRequest(BaseModel):
 class OmegaStockDocumentFilterRequest(OmegaStockFilterRequest):
     """Фильтры полей документа и строк его состава"""
 
-    content_filters: dict[str, Annotated[str, Field(max_length=250)]] = Field(
+    content_filters: dict[str, Annotated[str, Field(max_length=4000)]] = Field(
         default_factory=dict, max_length=5
     )
 

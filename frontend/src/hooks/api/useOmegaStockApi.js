@@ -32,6 +32,7 @@ export const useOmegaStockFilterOptions = (
   caseSelection = false,
   direction = "loco",
   contentFilters,
+  contentColumn = false,
 ) => {
   const { user } = useAuth();
   return useQuery({
@@ -43,13 +44,14 @@ export const useOmegaStockFilterOptions = (
       filters,
       caseSelection,
       contentFilters,
+      contentColumn,
       caseSelection ? user?.id : null,
       caseSelection ? direction : null,
     ],
     queryFn: () =>
       caseSelection
         ? getStockLinkCaseFilterOptions(column, filters, direction)
-        : getOmegaStockFilterOptions(kind, column, filters, contentFilters),
+        : getOmegaStockFilterOptions(kind, column, filters, contentFilters, contentColumn),
     enabled: Boolean(kind && column && enabled),
     staleTime: 0,
   });

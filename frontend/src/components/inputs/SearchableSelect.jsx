@@ -13,6 +13,7 @@ export const SearchableSelect = ({
   onOpen,
   isLoading = false,
   loadError = false,
+  loadErrorMessage = "Не удалось загрузить номера",
   onRetry,
   className = "",
 }) => {
@@ -100,7 +101,7 @@ export const SearchableSelect = ({
               </div>
             ) : loadError ? (
               <div className="px-3 py-3 text-center text-xs text-red-700">
-                Не удалось загрузить номера
+                {loadErrorMessage}
                 {onRetry && (
                   <button
                     type="button"

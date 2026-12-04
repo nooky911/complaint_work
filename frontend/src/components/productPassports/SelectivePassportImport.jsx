@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api from "../../api/api";
 import { useToast } from "../../hooks/useToast";
 import { formatApiError } from "../../utils/formatters";
+import { SelectField } from "../inputs/index.jsx";
 import { PassportDialog } from "./PassportDialog";
 
 const importPath = "/product-passports/selective-import";
@@ -23,7 +24,7 @@ export function SelectivePassportImportButton({ direction, buttonClassName }) {
 }
 
 function SelectivePassportImport({ direction, onClose }) {
-  const [modelId, setModelId] = useState("");
+  const [modelId, setModelId] = useState(null);
   const [rootCode, setRootCode] = useState(null);
   const queryClient = useQueryClient();
   const { showSuccess } = useToast();
@@ -43,7 +44,7 @@ function SelectivePassportImport({ direction, onClose }) {
   });
   const upload = useMutation({
     mutationFn: () => api.post(importPath, {
-      direction, model_id: Number(modelId), root_code: rootCode,
+      direction, model_id: modelId, root_code: rootCode,
     }),
     onSuccess: () => {
       for (const queryKey of [
@@ -66,26 +67,23 @@ function SelectivePassportImport({ direction, onClose }) {
 
   return (
     <PassportDialog title="Выборочная загрузка" onClose={onClose} closeDisabled={upload.isPending}>
-      <form className="space-y-4 p-5" onSubmit={(event) => {
+      <form className="space-y-4 px-5 pt-2 pb-5" onSubmit={(event) => {
         event.preventDefault();
         if (selected && !upload.isPending && !candidates.isFetching && !candidates.isError) upload.mutate();
       }}>
-        <label className="block space-y-1 text-sm font-medium">
-          <span>{direction === "train" ? "Модель электропоезда" : "Модель локомотива"}</span>
-          <select
-            className="w-full rounded-lg border border-slate-300 bg-white p-2"
-            value={modelId}
-            disabled={models.isPending || models.isError || upload.isPending}
-            onChange={(event) => {
-              setModelId(event.target.value);
-              setRootCode(null);
-              upload.reset();
-            }}
-          >
-            <option value="">{models.isPending ? "Загрузка моделей…" : "Выберите модель"}</option>
-            {models.data?.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-          </select>
-        </label>
+        <SelectField
+          label={direction === "train" ? "Модель электропоезда" : "Модель локомотива"}
+          value={modelId}
+          options={models.data}
+          placeholder={models.isPending ? "Загрузка моделей…" : "Выберите модель"}
+          disabled={models.isPending || models.isError || upload.isPending}
+          isEditing
+          onChange={(value) => {
+            setModelId(value);
+            setRootCode(null);
+            upload.reset();
+          }}
+        />
         {models.isError && <p role="alert" className="text-sm text-red-600">Не удалось загрузить модели</p>}
         {modelId && (candidates.isFetching ? (
           <p role="status" className="text-sm text-slate-500">Загрузка списка из Омеги…</p>

@@ -109,29 +109,29 @@ DETAIL_QUERIES = {
     "receipts": """
         SELECT p.CODE AS ITEM_ID, lot.CODE AS LOT_MOVEMENT_ID,
                p.NUM_POS AS POSITION,
-               d.DEPOTCARDNUM AS CARD_NUMBER,
+               depot.DEPOTCARDNUM AS CARD_NUMBER,
                s.DESCRIPTION AS NOMENCLATURE, s.NOMSIGN AS NOMINAL_NUMBER,
                p.DOCQUANTITY AS DOCUMENT_QUANTITY,
                p.FACTQUANTITY AS QUANTITY, m.SHORTNAME AS UNIT,
                p.PRICE_MC AS PRICE_RUB, p.NDS AS VAT_RUB,
                p.SUM_SUPP_WITH_NDS AS TOTAL_WITH_VAT,
-               d.DEPOTCARDNUM AS DEPOT_CARD,
+               depot.DEPOTCARDNUM AS DEPOT_CARD,
                party.NUM AS PARTY_NUMBER
         FROM OMP_ADM.STOCK_ORDER_ITEMS p
         LEFT JOIN OMP_ADM.STOCKOBJ s ON s.CODE = p.STOCKOBJCODE
         LEFT JOIN OMP_ADM.MEASURES m ON m.CODE = p.MEASCODE
-        LEFT JOIN OMP_ADM.STOCK_DEPOTCARD d ON d.CODE = p.DEPOTCODE
+        LEFT JOIN OMP_ADM.STOCK_DEPOTCARD depot ON depot.CODE = p.DEPOTCODE
         LEFT JOIN OMP_ADM.LOT_STOCK_DOCUMENT_BODY lot
                ON lot.DOC_CODE = p.ORDERCODE
               AND lot.BASE_CODE = p.CODE
         LEFT JOIN OMP_ADM.OMP_OBJECTS party
                ON party.CODE = lot.LOT_SO_NUM_CODE
-        WHERE p.ORDERCODE = {document_id}
+        {scope}
     """,
     "inplant": """
         SELECT p.CODE AS ITEM_ID, source_lot.CODE AS LOT_MOVEMENT_ID,
                s.NOMSIGN AS NOMINAL_NUMBER,
-               d.DEPOTCARDNUM AS SENDER_CARD,
+               depot.DEPOTCARDNUM AS SENDER_CARD,
                d_receiver.DEPOTCARDNUM AS RECEIVER_CARD,
                s.DESCRIPTION AS NOMENCLATURE,
                p.QUANTITY, m.SHORTNAME AS UNIT,
@@ -147,7 +147,7 @@ DETAIL_QUERIES = {
         LEFT JOIN OMP_ADM.DIVISIONOBJ sender ON sender.CODE = i.WSSENDERCODE
         LEFT JOIN OMP_ADM.STOCKOBJ s ON s.CODE = p.STOCKOBJCODE
         LEFT JOIN OMP_ADM.MEASURES m ON m.CODE = p.MEASCODE
-        LEFT JOIN OMP_ADM.STOCK_DEPOTCARD d ON d.CODE = p.DEPOTCODE
+        LEFT JOIN OMP_ADM.STOCK_DEPOTCARD depot ON depot.CODE = p.DEPOTCODE
         LEFT JOIN OMP_ADM.STOCK_DEPOTCARD d_receiver
                ON d_receiver.CODE = (
                    SELECT MAX(card.CODE)
@@ -162,29 +162,35 @@ DETAIL_QUERIES = {
               AND source_lot.LOT_DOC_CODE <> p.INVOICECODE
         LEFT JOIN OMP_ADM.OMP_OBJECTS lot_number
                ON lot_number.CODE = source_lot.LOT_SO_NUM_CODE
-        WHERE p.INVOICECODE = {document_id}
+        {scope}
     """,
     "outbound": """
         SELECT p.CODE AS ITEM_ID, source_lot.CODE AS LOT_MOVEMENT_ID,
-               d.DEPOTCARDNUM AS CARD_NUMBER,
+               depot.DEPOTCARDNUM AS CARD_NUMBER,
                s.DESCRIPTION AS NOMENCLATURE, s.NOMSIGN AS NOMINAL_NUMBER,
                p.QUANTITY, m.SHORTNAME AS UNIT,
-               d.DEPOTCARDNUM AS DEPOT_CARD,
+               depot.DEPOTCARDNUM AS DEPOT_CARD,
                party.NUM AS PARTY_NUMBER,
                source_lot.LOT_DOC_NUM AS ORIGINAL_DOCUMENT_NUMBER,
                source_lot.LOT_DOC_DATE AS ORIGIN_DOCUMENT_DATE
         FROM OMP_ADM.STOCK_BODY_ONSIDE_INVOICE p
-        LEFT JOIN OMP_ADM.STOCK_DEPOTCARD d ON d.CODE = p.DEPOTCODE
-        LEFT JOIN OMP_ADM.STOCKOBJ s ON s.CODE = d.STOCKOBJCODE
-        LEFT JOIN OMP_ADM.MEASURES m ON m.CODE = d.MEASCODE
+        LEFT JOIN OMP_ADM.STOCK_DEPOTCARD depot ON depot.CODE = p.DEPOTCODE
+        LEFT JOIN OMP_ADM.STOCKOBJ s ON s.CODE = depot.STOCKOBJCODE
+        LEFT JOIN OMP_ADM.MEASURES m ON m.CODE = depot.MEASCODE
         LEFT JOIN OMP_ADM.LOT_STOCK_DOCUMENT_BODY source_lot
                ON source_lot.DOC_CODE = p.INVOICECODE
               AND source_lot.BASE_CODE = p.CODE
               AND source_lot.LOT_DOC_CODE <> p.INVOICECODE
         LEFT JOIN OMP_ADM.OMP_OBJECTS party
                ON party.CODE = source_lot.LOT_SO_NUM_CODE
-        WHERE p.INVOICECODE = {document_id}
+        {scope}
     """,
+}
+
+DETAIL_DOCUMENT_KEYS = {
+    "receipts": "p.ORDERCODE",
+    "inplant": "p.INVOICECODE",
+    "outbound": "p.INVOICECODE",
 }
 
 DETAIL_ORDER_BY = {
