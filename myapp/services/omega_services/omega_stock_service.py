@@ -191,6 +191,7 @@ class OmegaStockService:
         content_filters: dict[str, str] | None = None,
         *,
         content_column: bool = False,
+        search: str = "",
     ) -> list[str | None]:
         """Возвращает доступные значения фильтра колонки"""
 
@@ -212,6 +213,7 @@ class OmegaStockService:
             supplier_names,
             content_filters=content,
             content_column=content_column,
+            search=search.strip(),
         )
 
     async def _document_available(self, kind: str, document_id: int) -> bool:

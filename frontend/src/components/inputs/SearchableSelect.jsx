@@ -14,8 +14,10 @@ export const SearchableSelect = ({
   isLoading = false,
   loadError = false,
   loadErrorMessage = "Не удалось загрузить номера",
+  emptyMessage = "Нет совпадений",
   onRetry,
   className = "",
+  optionClassName = "font-bold",
 }) => {
   const {
     isOpen,
@@ -116,7 +118,7 @@ export const SearchableSelect = ({
               filteredOptions.map((opt) => (
                 <div
                   key={opt.id}
-                  className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                  className={`cursor-pointer rounded-lg px-3 py-2 text-xs transition-colors ${optionClassName} ${
                     value === opt.id
                       ? "bg-indigo-50 text-indigo-700"
                       : "text-slate-900 hover:bg-slate-50"
@@ -128,7 +130,7 @@ export const SearchableSelect = ({
               ))
             ) : (
               <div className="px-3 py-2 text-center text-xs text-slate-400 italic">
-                Нет совпадений
+                {emptyMessage}
               </div>
             )}
           </div>

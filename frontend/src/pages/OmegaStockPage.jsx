@@ -14,9 +14,17 @@ import {
 import { useNavigate, useLocation } from "react-router-dom";
 
 import { StockDocumentTable } from "../components/omegaStock/StockDocumentTable";
-import { STOCK_DOCUMENT_TYPES, STOCK_ITEM_COLUMNS } from "../constants/omegaStockConfig";
+import {
+  STOCK_DOCUMENT_TYPES,
+  STOCK_ITEM_COLUMNS,
+} from "../constants/omegaStockConfig";
 import { SearchableSelect } from "../components/inputs/index.jsx";
-import { useOmegaStockDocuments, useOmegaStockFilterOptions } from "../hooks/api/useOmegaStockApi";
+import {
+  useOmegaStockDocuments,
+  useOmegaStockFilterOptions,
+} from "../hooks/api/useOmegaStockApi";
+
+import { useDebouncedValue } from "../hooks/useDebounce";
 
 const ICONS = {
   receipts: ArrowDownToLine,
@@ -27,24 +35,58 @@ const PAGE_SIZE = 50;
 
 function StockContentSelect({ kind, column, filters, draft, onChange }) {
   const [opened, setOpened] = useState(false);
+  const [search, setSearch] = useState("");
+  const prefix = useDebouncedValue(search.trim().slice(0, 100), 300);
   const otherValues = { ...draft };
   delete otherValues[column.key];
-  const { data = [], isFetching, isError, refetch } = useOmegaStockFilterOptions(
-    kind, column.key, filters, opened, false, undefined, otherValues, true,
+  const {
+    data = [],
+    isFetching,
+    isError,
+    refetch,
+  } = useOmegaStockFilterOptions(
+    kind,
+    column.key,
+    filters,
+    opened && prefix.length >= 2,
+    false,
+    undefined,
+    otherValues,
+    true,
+    prefix,
   );
   const value = draft[column.key] ?? null;
-  const values = value && !data.includes(value) ? [value, ...data] : data;
+  const waitingForSearch = search.trim().slice(0, 100) !== prefix;
+  const matchingValues = prefix.length >= 2 && !waitingForSearch ? data : [];
+  const values =
+    value && !matchingValues.includes(value)
+      ? [value, ...matchingValues]
+      : matchingValues;
   return (
     <SearchableSelect
-      className="min-w-36 flex-1"
+      className="min-w-0"
+      optionClassName="font-normal"
       label={column.title}
-      placeholder="Выберите или найдите"
+      placeholder={
+        column.key === "nomenclature"
+          ? "Введите название"
+          : "Введите начало номера"
+      }
       options={values.map((name) => ({ id: name, name }))}
       value={value}
       onChange={onChange}
-      onOpen={() => setOpened(true)}
-      isLoading={isFetching}
-      loadError={isError}
+      onOpen={() => {
+        setSearch("");
+        setOpened(true);
+      }}
+      onSearchChange={setSearch}
+      isLoading={search.trim().length >= 2 && (waitingForSearch || isFetching)}
+      loadError={!waitingForSearch && prefix.length >= 2 && isError}
+      emptyMessage={
+        search.trim().length < 2
+          ? "Введите минимум 2 символа"
+          : "Нет совпадений"
+      }
       loadErrorMessage="Не удалось загрузить значения"
       onRetry={() => refetch()}
     />
@@ -72,7 +114,14 @@ export default function OmegaStockPage() {
     isLoading,
     isError,
     error,
-  } = useOmegaStockDocuments(kind, page, PAGE_SIZE, filters, sort, contentFilters);
+  } = useOmegaStockDocuments(
+    kind,
+    page,
+    PAGE_SIZE,
+    filters,
+    sort,
+    contentFilters,
+  );
   const documents = loadedDocuments.slice(0, PAGE_SIZE);
   const hasNextPage = loadedDocuments.length > PAGE_SIZE;
 
@@ -197,7 +246,11 @@ export default function OmegaStockPage() {
                       setPage(1);
                       setExpandedDocumentId(null);
                     }}
-                    disabled={Object.keys(filters).length === 0 && !hasContentFilters && !Object.values(contentDraft).some(Boolean)}
+                    disabled={
+                      Object.keys(filters).length === 0 &&
+                      !hasContentFilters &&
+                      !Object.values(contentDraft).some(Boolean)
+                    }
                     className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
@@ -208,15 +261,20 @@ export default function OmegaStockPage() {
                     onClick={() => setContentOpen((current) => !current)}
                     aria-expanded={contentOpen}
                     aria-controls="stock-content-filter"
-                    className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold ${
-                      contentOpen || hasContentFilters
-                        ? "border-indigo-200 bg-indigo-50 text-indigo-700"
-                        : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                    className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold text-blue-800 transition-colors active:bg-blue-500/30 ${
+                      contentOpen
+                        ? "border-blue-300 bg-blue-500/20 hover:bg-blue-500/25"
+                        : hasContentFilters
+                          ? "border-blue-300 bg-blue-500/15 hover:bg-blue-500/20"
+                          : "border-blue-200 bg-blue-500/10 hover:bg-blue-500/15"
                     }`}
                   >
                     <ListFilter className="h-3.5 w-3.5" aria-hidden="true" />
                     Фильтр по содержанию
-                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${contentOpen ? "rotate-180" : ""}`} aria-hidden="true" />
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform ${contentOpen ? "rotate-180" : ""}`}
+                      aria-hidden="true"
+                    />
                   </button>
                 </div>
               </div>
@@ -227,25 +285,31 @@ export default function OmegaStockPage() {
                   onSubmit={applyContentFilters}
                   className="border-b border-slate-200 bg-slate-50 px-5 py-4"
                 >
-                  <div className="flex flex-wrap items-center gap-3">
-                    {STOCK_ITEM_COLUMNS[kind].filter((column) => column.filterable).map((column) => (
-                      <StockContentSelect
-                        key={column.key}
-                        kind={kind}
-                        column={column}
-                        filters={filters}
-                        draft={contentDraft}
-                        onChange={(value) => setContentDraft((current) => {
-                          const next = { ...current };
-                          if (value) next[column.key] = value;
-                          else delete next[column.key];
-                          return next;
-                        })}
-                      />
-                    ))}
+                  <div className="flex flex-col items-center gap-3 lg:flex-row lg:items-end">
+                    <div className="grid w-full min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-3 lg:flex-1">
+                      {STOCK_ITEM_COLUMNS[kind]
+                        .filter((column) => column.filterable)
+                        .map((column) => (
+                          <StockContentSelect
+                            key={column.key}
+                            kind={kind}
+                            column={column}
+                            filters={filters}
+                            draft={contentDraft}
+                            onChange={(value) =>
+                              setContentDraft((current) => {
+                                const next = { ...current };
+                                if (value) next[column.key] = value;
+                                else delete next[column.key];
+                                return next;
+                              })
+                            }
+                          />
+                        ))}
+                    </div>
                     <button
                       type="submit"
-                      className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+                      className="inline-flex h-9.5 shrink-0 items-center justify-center rounded-lg bg-indigo-600 px-4 text-xs font-bold text-white hover:bg-indigo-700"
                     >
                       Применить
                     </button>

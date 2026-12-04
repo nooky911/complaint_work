@@ -294,9 +294,10 @@ class OmegaStockClient:
         content_filters: dict[str, str] | None = None,
         *,
         content_column: bool = False,
+        search: str = "",
     ) -> list[str | None]:
         """Возвращает значения колонки среди документов, прошедших остальные фильтры."""
-        if not warehouse_ids:
+        if not warehouse_ids or (content_column and len(search) < 2):
             return []
         parameters = {}
         binds = []
@@ -320,6 +321,9 @@ class OmegaStockClient:
             )
             expression = f"TRIM({DETAIL_FILTER_COLUMNS[kind][column]})"
             conditions.append(f"{expression} IS NOT NULL")
+            parameters["p_option_search"] = search.upper()
+            match = "= 1" if column != "nomenclature" else "> 0"
+            conditions.append(f"INSTR(UPPER({expression}), :p_option_search) {match}")
             scope = (
                 f"JOIN ({base_sql}) d ON d.DOCUMENT_ID = {DETAIL_DOCUMENT_KEYS[kind]} "
                 f"WHERE {' AND '.join(conditions)}"
@@ -329,6 +333,7 @@ class OmegaStockClient:
                 SELECT DISTINCT TRIM(items."{column.upper()}") AS FILTER_VALUE
                 FROM ({details}) items
                 ORDER BY FILTER_VALUE
+                FETCH FIRST 200 ROWS ONLY
             """
         else:
             if content_filters:

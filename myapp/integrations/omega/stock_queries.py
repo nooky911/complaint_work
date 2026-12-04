@@ -148,14 +148,16 @@ DETAIL_QUERIES = {
         LEFT JOIN OMP_ADM.STOCKOBJ s ON s.CODE = p.STOCKOBJCODE
         LEFT JOIN OMP_ADM.MEASURES m ON m.CODE = p.MEASCODE
         LEFT JOIN OMP_ADM.STOCK_DEPOTCARD depot ON depot.CODE = p.DEPOTCODE
+        LEFT JOIN (
+            SELECT card.STOCKOBJCODE, card.WSCODE, MAX(card.CODE) AS CARD_CODE
+            FROM OMP_ADM.STOCK_DEPOTCARD card
+            GROUP BY card.STOCKOBJCODE, card.WSCODE
+            HAVING COUNT(*) = 1
+        ) receiver_card
+               ON receiver_card.STOCKOBJCODE = p.STOCKOBJCODE
+              AND receiver_card.WSCODE = i.WSADDRESSECODE
         LEFT JOIN OMP_ADM.STOCK_DEPOTCARD d_receiver
-               ON d_receiver.CODE = (
-                   SELECT MAX(card.CODE)
-                   FROM OMP_ADM.STOCK_DEPOTCARD card
-                   WHERE card.STOCKOBJCODE = p.STOCKOBJCODE
-                     AND card.WSCODE = i.WSADDRESSECODE
-                   HAVING COUNT(*) = 1
-               )
+               ON d_receiver.CODE = receiver_card.CARD_CODE
         LEFT JOIN OMP_ADM.LOT_STOCK_DOCUMENT_BODY source_lot
                ON source_lot.DOC_CODE = p.INVOICECODE
               AND source_lot.BASE_CODE = p.CODE

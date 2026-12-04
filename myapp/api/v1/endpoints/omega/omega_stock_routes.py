@@ -245,12 +245,14 @@ async def get_content_filter_options(
     request: OmegaStockDocumentFilterRequest,
     _user: Annotated[User, Depends(require_viewer_or_higher)],
     response: Response,
+    search: Annotated[str, Query(max_length=100)] = "",
 ):
     """Возвращает значения из строк состава с учётом остальных фильтров"""
     response.headers["Cache-Control"] = "no-store"
     return await _read(
         service.list_filter_options(
-            kind, column, request.filters, request.content_filters, content_column=True,
+            kind, column, request.filters, request.content_filters,
+            content_column=True, search=search,
         )
     )
 

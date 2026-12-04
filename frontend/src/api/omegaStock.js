@@ -31,11 +31,13 @@ export const getOmegaStockFilterOptions = async (
   filters = {},
   contentFilters = {},
   contentColumn = false,
+  search = "",
 ) => {
   const filterPath = contentColumn ? "content-filter-options" : "filter-options";
   const response = await api.post(
     `/omega-stock/documents/${kind}/${filterPath}/${column}`,
     { filters, content_filters: contentFilters },
+    search ? { params: { search } } : undefined,
   );
   return response.data;
 };
