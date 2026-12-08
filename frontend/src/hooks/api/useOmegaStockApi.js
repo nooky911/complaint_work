@@ -56,6 +56,7 @@ export const useOmegaStockFilterOptions = (
         : getOmegaStockFilterOptions(kind, column, filters, contentFilters, contentColumn, search),
     enabled: Boolean(kind && column && enabled),
     staleTime: 0,
+    ...(contentColumn && kind === "outbound" && column === "party_number" && { retry: false }),
   });
 };
 

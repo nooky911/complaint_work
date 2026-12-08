@@ -2,6 +2,7 @@ import io
 import asyncio
 import openpyxl
 import urllib.parse
+from copy import copy
 from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Sequence
@@ -43,7 +44,8 @@ class ExportService:
     def _write_rows(
         ws, cases: Sequence[RepairCaseEquipment], start_row: int, row_builder: Callable
     ):
-        """Метод для прохода по циклу и записи в таблицу"""
+        """Записывает строки и переиспользует готовое оформление ячеек"""
+        styles = {}
 
         for idx, case in enumerate(cases, start=start_row):
             row_values = row_builder(idx, case, start_row)
@@ -67,16 +69,22 @@ class ExportService:
                 if isinstance(value, str):
                     cell.data_type = "s"
 
-                cell.font = ExportService.CELL_FONT
-                cell.alignment = ExportService.CELL_ALIGNMENT
-                cell.border = ExportService.CELL_BORDER
+                # Кэш результата для каждого исходного стиля, сохраняя формат числа и заливку
+                original_style = tuple(cell._style) if cell._style is not None else None
+                if original_style not in styles:
+                    cell.font = ExportService.CELL_FONT
+                    cell.alignment = ExportService.CELL_ALIGNMENT
+                    cell.border = ExportService.CELL_BORDER
+                    styles[original_style] = copy(cell._style)
+                else:
+                    cell._style = copy(styles[original_style])
 
             ws.row_dimensions[idx].height = None
 
     @staticmethod
     def _fill_main_sheet(ws, cases: Sequence[RepairCaseEquipment], start_row: int):
         def main_row_builder(idx, case, s_row):
-            # Разматываем иерархию
+            # Разматывание иерархии
             comp = case.component_equipment
             elem = case.element_equipment
 
@@ -262,7 +270,6 @@ class ExportService:
 
         wb = openpyxl.load_workbook(template_path)
 
-        # Строка, с которой начинаются данные в твоем шаблоне (сразу после шапки)
         start_row = 2
 
         # Карта соответствия: Имя листа -> Функция для его заполнения

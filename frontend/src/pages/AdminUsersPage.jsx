@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  ChevronDown,
   Plus,
   Pencil,
   X,
@@ -187,16 +188,19 @@ export default function AdminUsersPage() {
           placeholder="Поиск по ФИО или логину"
           className={`${input} max-w-md`}
         />
-        <select
-          aria-label="Активность пользователей"
-          value={status}
-          onChange={(e) => setStatus(e.target.value)}
-          className={`${input} !w-44 shrink-0`}
-        >
-          <option value="all">Все пользователи</option>
-          <option value="active">Активные</option>
-          <option value="inactive">Неактивные</option>
-        </select>
+        <div className="relative w-44 shrink-0">
+          <select
+            aria-label="Активность пользователей"
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+            className={`${input} appearance-none pr-9`}
+          >
+            <option value="all">Все пользователи</option>
+            <option value="active">Активные</option>
+            <option value="inactive">Неактивные</option>
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+        </div>
       </div>
       {usersQuery.isPending ? (
         <p role="status">Загрузка пользователей…</p>

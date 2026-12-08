@@ -3,6 +3,9 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 
+StockContentValue = Annotated[str, Field(max_length=4000)]
+
+
 class OmegaStockColumnFilter(BaseModel):
     """Режим и значения фильтра колонки складских документов"""
 
@@ -19,7 +22,7 @@ class OmegaStockFilterRequest(BaseModel):
 class OmegaStockDocumentFilterRequest(OmegaStockFilterRequest):
     """Фильтры полей документа и строк его состава"""
 
-    content_filters: dict[str, Annotated[str, Field(max_length=4000)]] = Field(
+    content_filters: dict[str, StockContentValue | Annotated[list[StockContentValue], Field(max_length=500)]] = Field(
         default_factory=dict, max_length=5
     )
 

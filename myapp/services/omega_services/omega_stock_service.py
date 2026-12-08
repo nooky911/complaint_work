@@ -5,9 +5,12 @@ from sqlalchemy import select
 
 from myapp.config import settings
 from myapp.database.base import async_session_maker
-from myapp.models.auxiliaries import OmegaStockSupplierName, RegionalCenter, Supplier
 from myapp.integrations.omega.stock_client import OmegaStockClient
-from myapp.integrations.omega.stock_queries import DETAIL_FILTER_COLUMNS, DOCUMENT_FILTER_COLUMNS
+from myapp.integrations.omega.stock_queries import (
+    DETAIL_FILTER_COLUMNS,
+    DOCUMENT_FILTER_COLUMNS,
+)
+from myapp.models.auxiliaries import OmegaStockSupplierName, RegionalCenter, Supplier
 from myapp.schemas.omega.omega_stock import OmegaStockColumnFilter
 
 
@@ -119,7 +122,7 @@ class OmegaStockService:
         column_filters: dict[str, OmegaStockColumnFilter] | None = None,
         sort_column: str | None = None,
         sort_direction: str = "desc",
-        content_filters: dict[str, str] | None = None,
+        content_filters: dict[str, str | list[str]] | None = None,
     ) -> list[dict]:
         """Возвращает документы с учётом поиска, фильтров и сортировки"""
         if date_from and date_to and date_from > date_to:
@@ -177,25 +180,34 @@ class OmegaStockService:
         return result
 
     @staticmethod
-    def _validated_content_filters(kind: str, filters: dict[str, str] | None) -> dict[str, str]:
+    def _validated_content_filters(kind: str, filters: dict[str, str | list[str]] | None) -> dict[str, list[str]]:
         """Проверяет, что поля входят в состав выбранного вида документов"""
         if filters and filters.keys() - DETAIL_FILTER_COLUMNS[kind].keys():
             raise ValueError("Недопустимое поле фильтра по содержанию")
-        return {key: value.strip() for key, value in (filters or {}).items() if value.strip()}
+        result = {}
+        for key, value in (filters or {}).items():
+            values = [value] if isinstance(value, str) else value
+            cleaned = list(
+                dict.fromkeys(item.strip() for item in values if item.strip())
+            )
+            if cleaned:
+                result[key] = cleaned
+        return result
 
     async def list_filter_options(
         self,
         kind: str,
         column: str,
         column_filters: dict[str, OmegaStockColumnFilter],
-        content_filters: dict[str, str] | None = None,
+        content_filters: dict[str, str | list[str]] | None = None,
         *,
         content_column: bool = False,
         search: str = "",
     ) -> list[str | None]:
         """Возвращает доступные значения фильтра колонки"""
 
-        allowed_columns = DETAIL_FILTER_COLUMNS if content_column else DOCUMENT_FILTER_COLUMNS
+        allowed_columns = (DETAIL_FILTER_COLUMNS if content_column else DOCUMENT_FILTER_COLUMNS)
+
         if column not in allowed_columns[kind]:
             raise ValueError(f"Неизвестная колонка фильтра: {column}")
         filters = self._validated_filters(kind, column_filters)

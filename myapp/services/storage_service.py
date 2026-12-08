@@ -32,14 +32,12 @@ class StorageService:
             datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:12]
         )
 
-        if category == FileCategory.primary:
-            archive_name = f"Первичные_документы_случая_{case_id}_{timestamp}.zip"
-        elif category == FileCategory.warranty:
-            archive_name = f"Рекламационные_документы_случая_{case_id}_{timestamp}.zip"
-        elif category == FileCategory.waybill:
-            archive_name = f"ТТН_документы_случая_{case_id}_{timestamp}.zip"
-        else:
-            archive_name = f"Документы_случая_{case_id}_{timestamp}.zip"
+        prefix = {
+            FileCategory.primary: "Первичные",
+            FileCategory.warranty: "Рекламационные",
+            FileCategory.waybill: "ТТН",
+        }[category]
+        archive_name = f"{prefix}_документы_случая_{case_id}_{timestamp}.zip"
 
         archive_path = Path(tempfile.gettempdir()) / archive_name
 

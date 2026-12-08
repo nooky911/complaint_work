@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from collections import defaultdict
-
 from sqlalchemy import select
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo

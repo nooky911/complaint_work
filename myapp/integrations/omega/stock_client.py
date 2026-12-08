@@ -1,10 +1,9 @@
 import bz2
 import re
+import oracledb
 from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
 from typing import Any, Generator
-
-import oracledb
 
 from myapp.config import settings
 from myapp.constants.omega.omega_stock_constants import (
@@ -87,7 +86,7 @@ class OmegaStockClient:
         sort_direction: str = "desc",
         warehouse_names: dict[int, str] | None = None,
         supplier_names: dict[str, str] | None = None,
-        content_filters: dict[str, str] | None = None,
+        content_filters: dict[str, list[str]] | None = None,
     ) -> list[dict[str, Any]]:
         """Читает страницу документов по складам и датам"""
         if not warehouse_ids:
@@ -148,24 +147,27 @@ class OmegaStockClient:
     @staticmethod
     def _content_conditions(
         kind: str,
-        filters: dict[str, str],
+        filters: dict[str, list[str]],
         parameters: dict[str, Any],
         except_column: str | None = None,
     ) -> list[str]:
         """Сравнивает выбранные значения с колонками одной строки состава"""
         conditions = []
-        for field, value in filters.items():
+        for field, values in filters.items():
             if field == except_column:
                 continue
             expression = DETAIL_FILTER_COLUMNS[kind][field]
-            key = f"p_content_{field}"
-            parameters[key] = value
-            conditions.append(f"TRIM({expression}) = :{key}")
+            binds = []
+            for index, value in enumerate(values):
+                key = f"p_content_{field}_{index}"
+                parameters[key] = value
+                binds.append(f":{key}")
+            conditions.append(f"TRIM({expression}) IN ({', '.join(binds)})")
         return conditions
 
     @classmethod
     def _content_condition(
-        cls, kind: str, filters: dict[str, str], parameters: dict[str, Any],
+        cls, kind: str, filters: dict[str, list[str]], parameters: dict[str, Any],
     ) -> str:
         """Проверяет все условия в одной строке состава документа"""
         conditions = cls._content_conditions(kind, filters, parameters)
@@ -291,7 +293,7 @@ class OmegaStockClient:
         filters: dict[str, dict[str, Any]],
         warehouse_names: dict[int, str] | None = None,
         supplier_names: dict[str, str] | None = None,
-        content_filters: dict[str, str] | None = None,
+        content_filters: dict[str, list[str]] | None = None,
         *,
         content_column: bool = False,
         search: str = "",
@@ -315,7 +317,35 @@ class OmegaStockClient:
         )
         except_column = None if content_column else column
         conditions = self._column_conditions(kind, filters, parameters, except_column)
-        if content_column:
+        if content_column and kind == "outbound" and column == "party_number" and not (
+            (content_filters or {}).keys() - {"party_number", "original_document_number"}
+        ):
+            conditions.extend(
+                self._content_conditions(kind, content_filters or {}, parameters, column)
+            )
+            # Для цифрового префикса оставляем NUM без функций, чтобы Oracle мог использовать индекс
+            number = "party.NUM" if search.isascii() and search.isdecimal() else "UPPER(party.NUM)"
+            prefix = search.upper().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            parameters["p_option_prefix"] = prefix + "%"
+            where = " AND ".join(conditions) if conditions else "1=1"
+            sql = f"""
+                SELECT DISTINCT TRIM(party.NUM) AS FILTER_VALUE
+                FROM OMP_ADM.OMP_OBJECTS party
+                WHERE {number} LIKE :p_option_prefix ESCAPE '!'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM OMP_ADM.LOT_STOCK_DOCUMENT_BODY source_lot
+                      JOIN ({base_sql}) d ON d.DOCUMENT_ID = source_lot.DOC_CODE
+                      JOIN OMP_ADM.STOCK_BODY_ONSIDE_INVOICE p
+                        ON p.CODE = source_lot.BASE_CODE AND p.INVOICECODE = source_lot.DOC_CODE
+                      WHERE source_lot.LOT_SO_NUM_CODE = party.CODE
+                        AND source_lot.LOT_DOC_CODE <> source_lot.DOC_CODE
+                        AND {where}
+                  )
+                ORDER BY FILTER_VALUE
+                FETCH FIRST 200 ROWS ONLY
+            """
+        elif content_column:
             conditions.extend(
                 self._content_conditions(kind, content_filters or {}, parameters, column)
             )

@@ -18,13 +18,8 @@ import {
   STOCK_DOCUMENT_TYPES,
   STOCK_ITEM_COLUMNS,
 } from "../constants/omegaStockConfig";
-import { SearchableSelect } from "../components/inputs/index.jsx";
-import {
-  useOmegaStockDocuments,
-  useOmegaStockFilterOptions,
-} from "../hooks/api/useOmegaStockApi";
-
-import { useDebouncedValue } from "../hooks/useDebounce";
+import { StockColumnFilter } from "../components/omegaStock/StockColumnFilter";
+import { useOmegaStockDocuments } from "../hooks/api/useOmegaStockApi";
 
 const ICONS = {
   receipts: ArrowDownToLine,
@@ -32,66 +27,6 @@ const ICONS = {
   outbound: ArrowUpFromLine,
 };
 const PAGE_SIZE = 50;
-
-function StockContentSelect({ kind, column, filters, draft, onChange }) {
-  const [opened, setOpened] = useState(false);
-  const [search, setSearch] = useState("");
-  const prefix = useDebouncedValue(search.trim().slice(0, 100), 300);
-  const otherValues = { ...draft };
-  delete otherValues[column.key];
-  const {
-    data = [],
-    isFetching,
-    isError,
-    refetch,
-  } = useOmegaStockFilterOptions(
-    kind,
-    column.key,
-    filters,
-    opened && prefix.length >= 2,
-    false,
-    undefined,
-    otherValues,
-    true,
-    prefix,
-  );
-  const value = draft[column.key] ?? null;
-  const waitingForSearch = search.trim().slice(0, 100) !== prefix;
-  const matchingValues = prefix.length >= 2 && !waitingForSearch ? data : [];
-  const values =
-    value && !matchingValues.includes(value)
-      ? [value, ...matchingValues]
-      : matchingValues;
-  return (
-    <SearchableSelect
-      className="min-w-0"
-      optionClassName="font-normal"
-      label={column.title}
-      placeholder={
-        column.key === "nomenclature"
-          ? "Введите название"
-          : "Введите начало номера"
-      }
-      options={values.map((name) => ({ id: name, name }))}
-      value={value}
-      onChange={onChange}
-      onOpen={() => {
-        setSearch("");
-        setOpened(true);
-      }}
-      onSearchChange={setSearch}
-      isLoading={search.trim().length >= 2 && (waitingForSearch || isFetching)}
-      loadError={!waitingForSearch && prefix.length >= 2 && isError}
-      emptyMessage={
-        search.trim().length < 2
-          ? "Введите минимум 2 символа"
-          : "Нет совпадений"
-      }
-      loadErrorMessage="Не удалось загрузить значения"
-      onRetry={() => refetch()}
-    />
-  );
-}
 
 export default function OmegaStockPage() {
   const navigate = useNavigate();
@@ -290,21 +225,21 @@ export default function OmegaStockPage() {
                       {STOCK_ITEM_COLUMNS[kind]
                         .filter((column) => column.filterable)
                         .map((column) => (
-                          <StockContentSelect
-                            key={column.key}
-                            kind={kind}
-                            column={column}
-                            filters={filters}
-                            draft={contentDraft}
-                            onChange={(value) =>
-                              setContentDraft((current) => {
+                          <div key={column.key} className="flex min-w-0 flex-col gap-1">
+                            <StockColumnFilter
+                              kind={kind}
+                              column={column}
+                              filters={filters}
+                              contentFilters={contentDraft}
+                              contentValues={contentDraft[column.key] ?? []}
+                              onChange={(values) => setContentDraft((current) => {
                                 const next = { ...current };
-                                if (value) next[column.key] = value;
+                                if (values?.length) next[column.key] = values;
                                 else delete next[column.key];
                                 return next;
-                              })
-                            }
-                          />
+                              })}
+                            />
+                          </div>
                         ))}
                     </div>
                     <button

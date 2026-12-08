@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Search } from "lucide-react";
+import { ChevronDown, Search } from "lucide-react";
 
 import { useOmegaStockFilterOptions } from "../../hooks/api/useOmegaStockApi";
+import { useDebouncedValue } from "../../hooks/useDebounce";
 import { formatOmegaStockValue } from "../../utils/omegaStockFormatters";
 import { sortRegionalCenterOptions } from "../../utils/formatters";
 
 const MAX_VISIBLE_OPTIONS = 200;
+const MAX_CONTENT_SELECTION = 500;
 
 const labelFor = (value, format) => {
   if (value === null) return "(Пустые)";
@@ -23,31 +25,45 @@ export function StockColumnFilter({
   caseSelection = false,
   direction = "loco",
   contentFilters,
+  contentValues,
 }) {
   const buttonRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ top: 0, left: 0 });
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(null);
+  const remote = contentValues !== undefined;
+  const term = search.trim().slice(0, 100);
+  const prefix = useDebouncedValue(term, 300);
+  const waitingForSearch = remote && term !== prefix;
   const otherFilters = useMemo(() => {
+    if (remote) return filters;
     const next = { ...filters };
     delete next[column.key];
     return next;
-  }, [filters, column.key]);
+  }, [filters, column.key, remote]);
   const {
     data: rawOptions = [],
-    isLoading,
-    isError,
+    isFetching,
+    isLoading: queryLoading,
+    isError: queryError,
     refetch,
   } = useOmegaStockFilterOptions(
     kind,
     column.key,
     otherFilters,
-    open,
+    open && (!remote || (!waitingForSearch && prefix.length >= 2)),
     caseSelection,
     direction,
     contentFilters,
+    remote,
+    remote ? prefix : "",
   );
+  const isLoading = remote
+    ? term.length >= 2 && (waitingForSearch || isFetching)
+    : queryLoading;
+  const isError =
+    queryError && (!remote || (!waitingForSearch && prefix.length >= 2));
   const options = useMemo(
     () =>
       column.key === "warehouse" ||
@@ -60,6 +76,7 @@ export function StockColumnFilter({
 
   const selectedValues = useMemo(() => {
     if (selected !== null) return selected;
+    if (remote) return new Set(contentValues);
     const current = filters[column.key];
     return new Set(
       options.filter((value) => {
@@ -69,7 +86,7 @@ export function StockColumnFilter({
         return current.mode === "include" ? contains : !contains;
       }),
     );
-  }, [selected, options, filters, column.key, search]);
+  }, [selected, options, filters, column.key, search, remote, contentValues]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -99,11 +116,18 @@ export function StockColumnFilter({
     setOpen(true);
   };
 
-  const matching = options.filter((value) =>
-    labelFor(value, column.format)
-      .toLocaleLowerCase("ru")
-      .includes(search.toLocaleLowerCase("ru")),
-  );
+  const matching = remote
+    ? term.length >= 2 && !waitingForSearch
+      ? options
+      : []
+    : options.filter((value) =>
+        labelFor(value, column.format)
+          .toLocaleLowerCase("ru")
+          .includes(search.toLocaleLowerCase("ru")),
+      );
+  const listedValues = remote
+    ? [...new Set([...selectedValues, ...matching])]
+    : matching;
   const allMatchingSelected =
     matching.length > 0 && matching.every((value) => selectedValues.has(value));
   const someMatchingSelected = matching.some((value) =>
@@ -112,6 +136,7 @@ export function StockColumnFilter({
 
   const changeSearch = (value) => {
     if (
+      !remote &&
       !search.trim() &&
       value.trim() &&
       !filters[column.key] &&
@@ -126,7 +151,7 @@ export function StockColumnFilter({
     setSelected((current) => {
       const next = new Set(current ?? selectedValues);
       if (next.has(value)) next.delete(value);
-      else next.add(value);
+      else if (!remote || next.size < MAX_CONTENT_SELECTION) next.add(value);
       return next;
     });
   };
@@ -136,7 +161,7 @@ export function StockColumnFilter({
       const next = new Set(current ?? selectedValues);
       for (const value of matching) {
         if (allMatchingSelected) next.delete(value);
-        else next.add(value);
+        else if (!remote || next.size < MAX_CONTENT_SELECTION) next.add(value);
       }
       return next;
     });
@@ -144,6 +169,11 @@ export function StockColumnFilter({
 
   const apply = () => {
     if (isLoading || isError) return;
+    if (remote) {
+      onChange([...selectedValues]);
+      setOpen(false);
+      return;
+    }
     const excluded = options.filter((value) => !selectedValues.has(value));
     if (excluded.length === 0) onChange(null);
     else if (selectedValues.size <= excluded.length) {
@@ -159,27 +189,50 @@ export function StockColumnFilter({
 
   return (
     <>
+      {remote && (
+        <span className="ml-1 block text-xs font-bold tracking-wider text-slate-500 uppercase">
+          {column.title}
+        </span>
+      )}
       <button
         ref={buttonRef}
         type="button"
         onClick={openMenu}
         aria-label={`Фильтр: ${column.title}`}
         aria-expanded={open}
-        className={`block w-full rounded px-4 py-0.5 text-center transition-colors ${filters[column.key] ? "bg-indigo-200 text-indigo-800 hover:bg-indigo-200 hover:text-indigo-800" : "text-slate-600 hover:bg-indigo-100 hover:text-indigo-700"}`}
+        className={
+          remote
+            ? "flex h-9.5 w-full items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 text-left text-sm text-slate-900 shadow-sm hover:border-indigo-400"
+            : `block w-full rounded px-4 py-0.5 text-center transition-colors ${filters[column.key] ? "bg-indigo-200 text-indigo-800 hover:bg-indigo-200 hover:text-indigo-800" : "text-slate-600 hover:bg-indigo-100 hover:text-indigo-700"}`
+        }
       >
-        {children}
+        {remote ? (
+          <>
+            <span className="truncate">
+              {contentValues.length
+                ? `Выбрано: ${contentValues.length}`
+                : "Выберите или найдите"}
+            </span>
+            <ChevronDown
+              className="h-4 w-4 shrink-0 text-slate-400"
+              aria-hidden="true"
+            />
+          </>
+        ) : (
+          children
+        )}
       </button>
       {open &&
         createPortal(
           <>
             <div
-              className="fixed inset-0 z-[100]"
+              className="fixed inset-0 z-100"
               onClick={() => setOpen(false)}
             />
             <div
               role="dialog"
               aria-label={`Фильтр: ${column.title}`}
-              className="fixed z-[101] flex w-[min(320px,calc(100vw-16px))] flex-col rounded-xl border border-slate-200 bg-white p-3 text-left text-xs tracking-normal normal-case shadow-2xl"
+              className="fixed z-101 flex w-[min(320px,calc(100vw-16px))] flex-col rounded-xl border border-slate-200 bg-white p-3 text-left text-xs tracking-normal normal-case shadow-2xl"
               style={position}
             >
               <div className="mb-2 font-bold text-slate-800">
@@ -191,7 +244,7 @@ export function StockColumnFilter({
                   autoFocus
                   value={search}
                   onChange={(event) => changeSearch(event.target.value)}
-                  placeholder="Поиск"
+                  placeholder={remote ? "Введите минимум 2 символа" : "Поиск"}
                   className="w-full rounded-lg border border-slate-200 bg-white py-2 pr-2 pl-8 text-sm font-bold text-slate-900 outline-none focus:border-indigo-400"
                 />
               </div>
@@ -228,7 +281,10 @@ export function StockColumnFilter({
                     Выделить все {search && "найденные"}
                   </label>
                   <div className="max-h-64 min-h-24 overflow-y-auto py-1">
-                    {matching.slice(0, MAX_VISIBLE_OPTIONS).map((value) => (
+                    {(remote
+                      ? listedValues
+                      : matching.slice(0, MAX_VISIBLE_OPTIONS)
+                    ).map((value) => (
                       <label
                         key={value ?? "__empty__"}
                         className="flex cursor-pointer items-start gap-2 rounded px-1 py-1.5 text-slate-700 hover:bg-indigo-50"
@@ -244,13 +300,20 @@ export function StockColumnFilter({
                         </span>
                       </label>
                     ))}
-                    {matching.length === 0 && (
+                    {listedValues.length === 0 && (
                       <div className="px-1 py-4 text-center text-slate-500">
-                        Ничего не найдено
+                        {remote && term.length < 2
+                          ? "Введите минимум 2 символа"
+                          : "Ничего не найдено"}
                       </div>
                     )}
                   </div>
-                  {matching.length > MAX_VISIBLE_OPTIONS && (
+                  {remote && selectedValues.size >= MAX_CONTENT_SELECTION && (
+                    <p className="py-2 text-slate-500">
+                      Можно выбрать не более 500 значений
+                    </p>
+                  )}
+                  {!remote && matching.length > MAX_VISIBLE_OPTIONS && (
                     <div className="border-t border-slate-100 py-2 text-slate-500">
                       Показаны первые {MAX_VISIBLE_OPTIONS} из {matching.length}
                       . Уточните поиск. «Выделить все» учитывает весь список.

@@ -14,7 +14,15 @@ import ChangePasswordModal from "./components/Modals/ChangePasswordModal";
 
 const TrainDashboard = lazy(() => import("./train/pages/TrainDashboard"));
 const LoginPage = lazy(() => import("./pages/LoginPage"));
-const LocoDashboard = lazy(() => import("./loco/pages/LocoDashboard"));
+const loadLocoDashboard = () => import("./loco/pages/LocoDashboard");
+const LocoDashboard = lazy(loadLocoDashboard);
+
+if (/^\/dashboard\/?$/i.test(window.location.pathname)) {
+  // Загружаем код экрана параллельно с проверкой сессии
+  void loadLocoDashboard().catch(() => {
+    // Если ранняя загрузка не удалась, React запросит модуль при открытии маршрута
+  });
+}
 const EquipmentManagementPage = lazy(
   () => import("./pages/EquipmentManagementPage.jsx"),
 );
