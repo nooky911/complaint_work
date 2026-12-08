@@ -597,7 +597,7 @@ class StockCaseLinkService:
             contents.append((file["id"], content))
             if sum(len(body) for _, body in contents) > MAX_CASE_SIZE:
                 raise ValueError(
-                    "Вложения склада превышают лимит размера случая (50 МБ)"
+                    f"Вложения склада превышают лимит размера случая ({MAX_CASE_SIZE // (1024 * 1024)} МБ)"
                 )
         cases = await cls._cases(
             session, user, data.case_ids, lock=True, direction=data.direction
@@ -637,7 +637,7 @@ class StockCaseLinkService:
                 > MAX_CASE_SIZE
             ):
                 raise ValueError(
-                    f"Случай №{c.id}: вложения превышают общий лимит 50 МБ"
+                    f"Случай №{c.id}: вложения превышают общий лимит {MAX_CASE_SIZE // (1024 * 1024)} МБ"
                 )
             for file_id, content in pending:
                 upload = cls._upload(file_id, content)

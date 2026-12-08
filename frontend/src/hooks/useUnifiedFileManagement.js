@@ -61,6 +61,7 @@ export const useUnifiedFileManagement = (caseId, options = {}) => {
     : pendingFiles) => {
     const errors = [];
     const MAX_FILE_SIZE = 15 * 1024 * 1024; // 15 MB
+    const MAX_CASE_SIZE_MB = 100;
 
     // Разрешенные расширения
     const allowedExtensions = {
@@ -114,8 +115,8 @@ export const useUnifiedFileManagement = (caseId, options = {}) => {
       newFilesSize += file.size;
     });
 
-    if (currentTotalSize + newFilesSize > 50 * 1024 * 1024) {
-      errors.push("Превышен общий лимит файлов для случая (50 МБ)");
+    if (currentTotalSize + newFilesSize > MAX_CASE_SIZE_MB * 1024 * 1024) {
+      errors.push(`Превышен общий лимит файлов для случая (${MAX_CASE_SIZE_MB} МБ)`);
     }
 
     return errors;

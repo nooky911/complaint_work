@@ -19,7 +19,7 @@ from myapp.schemas.files import FileCategory
 from myapp.schemas.omega.product_passports import PassportFileList
 from myapp.services import CaseValidationError
 from myapp.services.storage_service import StorageService
-from myapp.validators.file_validator import FileValidator, MAX_FILE_SIZE, MAX_CASE_SIZE
+from myapp.validators.file_validator import FileValidator, MAX_FILE_SIZE
 
 logger = logging.getLogger(__name__)
 
@@ -407,7 +407,7 @@ class PassportFileService:
                 raise ValueError("Некорректное имя файла")
             total += file.size
             prepared.append((file, name))
-        if total > MAX_CASE_SIZE:
+        if total > 50 * 1024 * 1024:
             raise ValueError("Общий размер сканов экземпляра превышает 50 МБ")
         number = re.sub(r"[^\w-]", "_", passport.product_number)[:60]
         folder = f"passports/{number}_{passport.id}/{node_id}"

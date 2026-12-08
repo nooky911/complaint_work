@@ -3,7 +3,7 @@ from fastapi import UploadFile
 from myapp.schemas.files import FileCategory
 
 MAX_FILE_SIZE = 15 * 1024 * 1024  # 15 Мб
-MAX_CASE_SIZE = 50 * 1024 * 1024  # 50 Мб
+MAX_CASE_SIZE = 100 * 1024 * 1024  # 100 МБ
 
 DOCUMENT_MIME_TYPES = {
     "application/pdf",
