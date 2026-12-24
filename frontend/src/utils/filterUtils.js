@@ -50,6 +50,13 @@ export const countActiveFilters = (filters) => {
   }, 0);
 };
 
+// Сравнивает реальный набор условий независимо от порядка ключей и значений
+export const haveFiltersChanged = (draft, applied) => {
+  const signature = (filters) =>
+    JSON.stringify([...buildFilterParams(filters)].sort());
+  return signature(draft) !== signature(applied);
+};
+
 // Преобразование объекта фильтров в URLSearchParams
 export const buildFilterParams = (filters, skip = 0, limit = 50) => {
   const params = new URLSearchParams();

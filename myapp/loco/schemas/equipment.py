@@ -13,8 +13,6 @@ class EquipmentWithPathResponse(BaseModel):
     has_children: bool = False
     supplier_id: int | None = None
 
-    model_config = ConfigDict(from_attributes=True)
-
 
 class EquipmentCreate(BaseModel):
     """Схема для создания нового оборудования"""
@@ -49,5 +47,3 @@ class EquipmentUpdate(BaseModel):
 
     equipment_name: EquipmentName | None = None
     supplier_id: int | None = None
-
-    model_config = ConfigDict(from_attributes=True)

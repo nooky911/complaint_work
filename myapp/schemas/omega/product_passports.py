@@ -94,8 +94,6 @@ class ProductPassportResponse(BaseModel):
     imported_at: datetime
     nodes: list[ProductPassportNodeResponse]
 
-    model_config = ConfigDict(from_attributes=True)
-
 
 class PassportReplacementPreview(BaseModel):
     """Данные для расчёта состава замены по случаю"""

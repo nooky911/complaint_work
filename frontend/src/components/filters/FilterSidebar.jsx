@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useFilterSidebar } from "../../hooks/useFilterSidebar";
 import { useBodyScrollLock } from "../../hooks/useBodyScrollLock";
 import { INITIAL_FILTERS } from "../../constants/filters";
+import { haveFiltersChanged } from "../../utils/filterUtils";
 import { FilterSidebarHeader } from "./FilterSidebarHeader";
 import { FilterSidebarFooter } from "./FilterSidebarFooter";
 import { FilterSectionsRenderer } from "./FilterSectionsRenderer";
@@ -13,6 +14,7 @@ import { FilterSearchProvider } from "./FilterSearchField";
 export const FilterSidebar = ({
   direction = "loco",
   restricted = false,
+  hasCaseTarget = false,
   isOpen,
   onClose,
   appliedFilters,
@@ -55,13 +57,15 @@ export const FilterSidebar = ({
     taskStatusError,
   } = useFilterSidebar(filters, options, direction, isOpen);
 
-  const countEnabled = isOpen && debouncedFilters === filters && !hasErrors;
+  const hasChanges = hasCaseTarget || haveFiltersChanged(filters, appliedFilters);
+  const countEnabled = isOpen && hasChanges && debouncedFilters === filters && !hasErrors;
   const countQuery = useCasesList(debouncedFilters, "desc", 1, 1, direction, {
     enabled: countEnabled,
     subscribe: false,
   });
   const countLoading =
     isOpen &&
+    hasChanges &&
     !hasErrors &&
     (debouncedFilters !== filters ||
       countQuery.isFetching ||
@@ -90,6 +94,7 @@ export const FilterSidebar = ({
   };
 
   const handleApply = () => {
+    if (!hasChanges) return;
     collapseAllSections();
     onApply(filters);
     onClose();
@@ -200,8 +205,9 @@ export const FilterSidebar = ({
             onApply={handleApply}
             onReset={handleReset}
             onClose={handleClose}
+            hasChanges={hasChanges}
             hasErrors={hasErrors || optionsError}
-            isLoading={optionsLoading || isDynamicLoading || countLoading}
+            isLoading={hasChanges && (optionsLoading || isDynamicLoading || countLoading)}
             resultCount={
               countEnabled && !countQuery.isError
                 ? countQuery.data?.total

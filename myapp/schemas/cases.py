@@ -79,8 +79,6 @@ class CaseBase(BaseModel):
     equipment_owner_id: int | None = None
     destination_id: int | None = None
 
-    model_config = ConfigDict(from_attributes=True)
-
 
 class CaseCreate(CaseBase):
     """Схема создание случая"""
@@ -144,6 +142,8 @@ class CaseOutputData(CaseBase):
     locked_by: UserPreview | None = None
 
     display_number: int | None = None
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CaseCommonRelations(CaseOutputData):

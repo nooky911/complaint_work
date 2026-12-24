@@ -7,13 +7,14 @@ export const FilterSidebarFooter = ({
   onApply,
   onReset,
   onClose,
+  hasChanges,
   hasErrors,
   isLoading = false,
   resultCount,
 }) => {
   const hasNoResults = resultCount === 0;
-  const disabled = hasErrors || isLoading || hasNoResults;
-  const label = hasErrors ? "Ошибка" : hasNoResults
+  const disabled = !hasChanges || hasErrors || isLoading || hasNoResults;
+  const label = hasErrors ? "Ошибка" : !hasChanges ? ACTION_LABELS.apply : hasNoResults
     ? SEARCH_LABELS.zeroCases
     : Number.isInteger(resultCount)
       ? `Показать ${formatCaseCount(resultCount)}`

@@ -30,15 +30,11 @@ class EquipmentItem(AuxiliaryItem):
 
     parent: "AuxiliaryItem | None" = None
 
-    model_config = ConfigDict(from_attributes=True)
-
 
 class RepairTypeItem(AuxiliaryItem):
     """Схема для типа ремонта с auto_fill_strategy"""
 
     auto_fill_strategy: str | None = None
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class CaseFormReferencesResponse(BaseModel):

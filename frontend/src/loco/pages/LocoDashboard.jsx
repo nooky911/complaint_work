@@ -307,6 +307,7 @@ export default React.memo(function LocoDashboard() {
         {filterLoaded && (
           <FilterSidebar
             restricted={restricted}
+            hasCaseTarget={Boolean(targetCaseId || quickCaseNumber)}
             isOpen={isFilterOpen}
             onClose={() => setIsFilterOpen(false)}
             appliedFilters={appliedFilters}
