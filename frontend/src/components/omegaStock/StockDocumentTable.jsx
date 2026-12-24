@@ -1,5 +1,13 @@
+import { AnimatedCollapse } from "../common/AnimatedCollapse";
+import { ACTION_LABELS } from "../../constants/labels";
 import { Fragment } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronDown,
+  ChevronRight,
+} from "lucide-react";
 
 import { STOCK_DOCUMENT_COLUMNS } from "../../constants/omegaStockConfig";
 import { formatOmegaStockValue } from "../../utils/omegaStockFormatters";
@@ -26,13 +34,19 @@ export function StockDocumentTable({
           <col span={columns.length} />
           <col className="w-8" />
         </colgroup>
-        <thead className="sticky top-0 z-10 bg-slate-200 text-[12px] font-black tracking-wide text-slate-700 uppercase shadow-[0_-3px_8px_-2px_rgba(15,23,42,0.18),0_4px_8px_-2px_rgba(15,23,42,0.22)]">
+        <thead className="sticky top-0 z-10 bg-slate-200 text-[12px] font-bold tracking-wide text-slate-700 uppercase shadow-[0_-3px_8px_-2px_rgba(15,23,42,0.18),0_4px_8px_-2px_rgba(15,23,42,0.22)]">
           <tr>
             {columns.map((column) => {
               return (
                 <th
                   key={column.key}
-                  aria-sort={sort?.column === column.key ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}
+                  aria-sort={
+                    sort?.column === column.key
+                      ? sort.direction === "asc"
+                        ? "ascending"
+                        : "descending"
+                      : "none"
+                  }
                   className="max-w-64 border-y-2 border-slate-400 bg-slate-200 px-2 py-2 text-center align-middle"
                 >
                   <div className="relative flex items-center justify-center">
@@ -45,14 +59,16 @@ export function StockDocumentTable({
                         onFilterChange(column.key, selection)
                       }
                     >
-                      <span className="block leading-4 break-words">{column.title}</span>
+                      <span className="block leading-4 wrap-break-word">
+                        {column.title}
+                      </span>
                     </StockColumnFilter>
                     <button
                       type="button"
                       onClick={() => onSortChange(column.key)}
                       aria-label={`Сортировать: ${column.title}`}
                       title={`Сортировать: ${column.title}`}
-                      className="absolute right-0 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-500 hover:bg-indigo-100 hover:text-indigo-700"
+                      className="absolute top-1/2 right-0 -translate-y-1/2 rounded p-0.5 text-slate-500 hover:bg-indigo-100 hover:text-indigo-700"
                     >
                       {sort?.column !== column.key ? (
                         <ArrowUpDown className="h-3 w-3" />
@@ -95,13 +111,13 @@ export function StockDocumentTable({
                       onSelect(document.document_id);
                     }
                   }}
-                  className={`cursor-pointer text-slate-700 transition-colors focus:outline-none ${expanded ? "bg-indigo-50 font-semibold" : "bg-white hover:bg-indigo-50 focus:bg-indigo-50"}`}
-                  aria-label={`${expanded ? "Свернуть" : "Раскрыть"} документ №${document.number ?? document.document_id}`}
+                  className={`cursor-pointer text-slate-900 transition-colors focus:outline-none ${expanded ? "bg-indigo-50 font-semibold" : "bg-white font-normal hover:bg-indigo-50 focus:bg-indigo-50"}`}
+                  aria-label={`${expanded ? ACTION_LABELS.collapse : ACTION_LABELS.expand} документ №${document.number ?? document.document_id}`}
                 >
                   {columns.map((column) => (
                     <td
                       key={column.key}
-                      className="max-w-64 px-2 py-2 text-center align-top leading-5 break-words"
+                      className="max-w-64 px-2 py-2 text-center align-top leading-5 wrap-break-word"
                     >
                       {formatOmegaStockValue(
                         document[column.key],
@@ -117,13 +133,13 @@ export function StockDocumentTable({
                     )}
                   </td>
                 </tr>
-                {expanded && (
-                  <tr>
-                    <td colSpan={columns.length + 1} className="max-w-0 p-0">
+                <tr className="has-[td:empty]:hidden">
+                  <td colSpan={columns.length + 1} className="max-w-0 p-0">
+                    <AnimatedCollapse open={expanded}>
                       <StockDocumentDetails kind={kind} document={document} />
-                    </td>
-                  </tr>
-                )}
+                    </AnimatedCollapse>
+                  </td>
+                </tr>
               </Fragment>
             );
           })}

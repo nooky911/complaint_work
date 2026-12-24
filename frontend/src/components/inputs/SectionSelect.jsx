@@ -1,10 +1,11 @@
+import { useAnimatedPresence } from "../../hooks/useAnimatedPresence";
+import { SEARCH_LABELS } from "../../constants/labels";
 import { useMemo } from "react";
 import { ChevronDown, Check } from "lucide-react";
 import { formatSectionMask } from "../../utils/formatters";
-import { SECTIONS_CONFIG } from "../../constants/sections_mask";
+import { activeSections, hasMaskBit } from "../../constants/sections_mask";
 import { useDropdown } from "../../hooks/useDropdown";
 
-const hasMaskBit = (value, bit) => Math.floor((value || 0) / bit) % 2 === 1;
 
 export const SectionSelect = ({
   label,
@@ -49,6 +50,9 @@ export const SectionSelect = ({
     return formatted === "—" ? "—" : formatted;
   }, [mask, options, selectedValues]);
 
+  const menuOpen = isOpen && !isDisabled;
+  const menuVisible = useAnimatedPresence(menuOpen);
+
   if (!isEditing) return null;
 
   return (
@@ -62,6 +66,7 @@ export const SectionSelect = ({
         role="button"
         aria-label={label}
         aria-disabled={isDisabled}
+        aria-invalid={Boolean(error)}
         tabIndex={isDisabled ? -1 : 0}
         onClick={() => {
           if (!isDisabled) setIsOpen(!isOpen);
@@ -72,7 +77,7 @@ export const SectionSelect = ({
             setIsOpen(!isOpen);
           }
         }}
-        className={`flex h-[38px] items-center justify-between rounded-lg border px-3 shadow-sm transition-all ${
+        className={`flex h-9.5 items-center justify-between rounded-lg border px-3 shadow-sm transition-all ${
           isDisabled
             ? "cursor-not-allowed border-gray-100 bg-gray-50"
             : error
@@ -83,7 +88,7 @@ export const SectionSelect = ({
         }`}
       >
         <span
-          className={`text-sm font-bold ${isDisabled ? "text-gray-400" : error ? "text-red-900" : displayValue === "Все" ? "text-slate-400" : "text-slate-800"}`}
+          className={`text-sm font-bold ${isDisabled ? "text-gray-400" : error ? "text-red-900" : displayValue === SEARCH_LABELS.all ? "text-slate-400" : "text-slate-900"}`}
         >
           {displayValue}
         </span>
@@ -92,12 +97,12 @@ export const SectionSelect = ({
         />
       </div>
 
-      {isOpen && !isDisabled && (
-        <div className="animate-in fade-in zoom-in-95 absolute left-0 z-[120] mt-2 w-full overflow-hidden rounded-xl border border-slate-100 bg-white p-2 shadow-2xl duration-200">
+      {menuVisible && (
+        <div data-open={menuOpen} inert={!menuOpen} className="dropdown-reveal absolute left-0 z-120 mt-2 w-full overflow-hidden rounded-xl border border-slate-100 bg-white p-2 shadow-2xl">
           <div className="space-y-1">
             {(options
               ? options.map((item) => ({ bit: item.id, label: item.name }))
-              : SECTIONS_CONFIG.filter((s) => hasMaskBit(availableMask, s.bit))
+              : activeSections(availableMask)
             ).map((s) => (
               <div
                 key={s.bit}
@@ -115,12 +120,12 @@ export const SectionSelect = ({
                     }`}
                   >
                     {isSelected(s.bit) && (
-                      <Check className="h-3 w-3 stroke-[3] text-white" />
+                      <Check className="h-3 w-3 stroke-3 text-white" />
                     )}
                   </div>
                   <span
                     className={`text-xs font-bold ${
-                      isSelected(s.bit) ? "text-indigo-900" : "text-slate-600"
+                      isSelected(s.bit) ? "text-indigo-900" : "text-slate-900"
                     }`}
                   >
                     {options ? s.label : `Секция ${s.label}`}

@@ -1,7 +1,17 @@
+import { SupplierBadgeContent } from "../common/SupplierBadgeContent";
+import { CASE_VIEW_LABELS } from "../../constants/labels";
+import { caseOwnerPhotoUrl } from "../../hooks/api/useProfilePhoto";
+import ShortUserName from "../common/ShortUserName";
 import { useLayoutEffect, useRef } from "react";
 import { canAssignCaseOwner } from "../../utils/userSections";
-import { Building2, UserCheck, Calendar, X } from "lucide-react";
-import { getText, formatFullName, formatDate } from "../../utils/formatters";
+import { Calendar, X } from "lucide-react";
+import {
+  getText,
+  formatFullName,
+  formatDate,
+  formatBusinessDateTime,
+  getCaseResponsible,
+} from "../../utils/formatters";
 
 export const CaseHeader = ({
   repairCase,
@@ -10,6 +20,8 @@ export const CaseHeader = ({
   isEditing,
   references,
   editData,
+  supplierPreview,
+  ownerError = false,
   onClose,
   currentUser,
   users,
@@ -17,11 +29,33 @@ export const CaseHeader = ({
 }) => {
   const StatusIcon = status?.icon;
   const direction = repairCase.direction === "train" ? "train" : "loco";
+  const isLoco = direction === "loco";
+  const selectingOwner = isEditing && currentUser?.role === "superadmin";
+  const teamOwned = isLoco && repairCase.edit_team_id != null;
+  const person = getCaseResponsible(repairCase);
+  const creatorName =
+    repairCase.created_by_name ||
+    (repairCase.created_by_id === person.id ? person.name : undefined);
   const owners = (users || []).filter((user) =>
     canAssignCaseOwner(user, direction),
   );
+  const preview = direction === "loco" && isEditing ? supplierPreview : null;
+  let supplierName = getText(repairCase.supplier);
+  if (isEditing) {
+    supplierName = "—";
+    if (preview?.failed) {
+      supplierName = "Не удалось определить";
+    } else if (direction === "train" || preview) {
+      supplierName =
+        references?.suppliers?.find((s) => s.id === editData?.supplier_id)
+          ?.name || "—";
+    }
+  }
 
   const headerRef = useRef(null);
+  const supplierRef = useRef(null);
+  const supplierPosition = useRef(null);
+  const supplierAnimation = useRef(null);
   useLayoutEffect(() => {
     const header = headerRef.current;
     const dialog = header?.closest("[data-case-window]");
@@ -49,6 +83,33 @@ export const CaseHeader = ({
       dialog.style.maxWidth = "calc(100vw - 2rem)";
     };
     resize();
+    const supplier = supplierRef.current;
+    const previous = supplierPosition.current;
+    const changedMode = previous && previous.selectingOwner !== selectingOwner;
+    if (
+      supplier &&
+      (changedMode || supplierAnimation.current?.playState !== "running")
+    ) {
+      const currentX = supplier.getBoundingClientRect().left;
+      supplierAnimation.current?.cancel();
+      const nextX = supplier.getBoundingClientRect().left;
+      supplierPosition.current = { x: nextX, selectingOwner };
+      if (
+        changedMode &&
+        !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ) {
+        const offset = previous.x - nextX + currentX - nextX;
+        if (Math.abs(offset) > 1) {
+          supplierAnimation.current = supplier.animate(
+            [
+              { transform: `translateX(${offset}px)` },
+              { transform: "translateX(0)" },
+            ],
+            { duration: 180, easing: "ease-out" },
+          );
+        }
+      }
+    }
     globalThis.addEventListener("resize", resize);
     let active = true;
     document.fonts?.ready.then(() => {
@@ -66,7 +127,7 @@ export const CaseHeader = ({
       className="flex items-center justify-between gap-4 border-b border-gray-200 bg-white px-6 py-2"
     >
       <div className="flex items-center gap-4">
-        <span className="text-[16px] font-black tracking-tight text-slate-800">
+        <span className="text-[16px] font-bold text-slate-800">
           #{displayId}
         </span>
         {status && (
@@ -81,32 +142,31 @@ export const CaseHeader = ({
 
       <div className="flex items-center gap-3">
         {/* БЛОК ПОСТАВЩИКА */}
-        <div className="flex items-center gap-3 rounded-lg border-2 border-violet-300 bg-gradient-to-r from-violet-100 to-fuchsia-100 px-2 py-1 shadow-sm">
-          <Building2 className="h-5 w-5 text-violet-600" />
-          <div className="flex flex-col">
-            <p className="text-[9px] leading-none font-bold tracking-widest text-slate-400 uppercase">
-              Поставщик
-            </p>
-            <p className="mt-0.5 text-[13px] leading-tight font-black text-slate-700 uppercase">
-              {isEditing
-                ? references?.suppliers?.find(
-                    (s) => s.id === editData?.supplier_id,
-                  )?.name || "—"
-                : getText(repairCase.supplier)}
-            </p>
-          </div>
+        <div
+          ref={supplierRef}
+          className="flex items-center gap-3 rounded-lg border-2 border-violet-300 bg-linear-to-r from-violet-100 to-fuchsia-100 px-2 py-1 shadow-sm"
+        >
+          <SupplierBadgeContent name={supplierName} compact />
         </div>
 
         {/* ФИО И ДАТА */}
         {!currentUser?.restricted_access && (
-          <div className="flex flex-col items-start justify-center gap-1 border-l border-gray-100 pl-4">
+          <div className="flex flex-col items-start justify-center gap-1 border-l border-gray-100 pl-3">
             {/* ФИО / ВЫБОР ЮЗЕРА */}
             <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
-              <UserCheck className="h-3.5 w-3.5 text-slate-400" />
-
-              {isEditing && currentUser?.role === "superadmin" ? (
-                <div className="rounded border border-indigo-200 bg-indigo-50/50 px-1.5 py-0.5">
+              {selectingOwner ? (
+                <div
+                  title={
+                    teamOwned
+                      ? "Команда и права редактирования не изменятся."
+                      : undefined
+                  }
+                  data-field-invalid={ownerError || undefined}
+                  className={`rounded border px-1.5 py-0.5 ${ownerError ? "border-red-500 bg-red-50" : "border-indigo-200 bg-indigo-50/50"}`}
+                >
                   <select
+                    aria-label={CASE_VIEW_LABELS.responsible}
+                    aria-invalid={ownerError || undefined}
                     value={editData?.user_id || ""}
                     onChange={(e) =>
                       updateField(
@@ -124,27 +184,65 @@ export const CaseHeader = ({
                     {owners.map((u) => (
                       <option key={u.id} value={u.id}>
                         {formatFullName(u.full_name)}{" "}
-                        {u.id === currentUser?.id ? "(ВЫ)" : ""}
+                        {u.id === currentUser?.id ? "(Я)" : ""}
                       </option>
                     ))}
                   </select>
                 </div>
               ) : (
-                <span>{formatFullName(repairCase.creator_full_name)}</span>
+                <span title={CASE_VIEW_LABELS.responsible}>
+                  <ShortUserName
+                    name={person.name}
+                    className={
+                      isLoco
+                        ? "font-bold text-slate-600"
+                        : "font-extrabold text-slate-600"
+                    }
+                    userId={person.id}
+                    photoUrl={caseOwnerPhotoUrl(
+                      repairCase.id,
+                      person.id,
+                      repairCase.owner_avatar_grant,
+                    )}
+                    fallback={CASE_VIEW_LABELS.system}
+                    avatarClassName="size-4 text-slate-400"
+                  />
+                </span>
               )}
             </div>
 
-            {/* ДАТА */}
-            <div className="flex items-center gap-1.5 text-[11px] text-gray-400">
-              <Calendar className="h-3.5 w-3.5" />
-              <span>от {formatDate(repairCase.date_recorded)}</span>
-            </div>
+            {isLoco && !selectingOwner && repairCase.date_recorded ? (
+              <div className="flex items-center gap-1.5 text-[11px] text-gray-400">
+                <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                <time
+                  dateTime={repairCase.date_recorded}
+                  title={
+                    creatorName
+                      ? `Создал: ${formatFullName(creatorName)}`
+                      : undefined
+                  }
+                >
+                  {
+                    formatBusinessDateTime(repairCase.date_recorded).split(
+                      " ",
+                    )[0]
+                  }
+                </time>
+              </div>
+            ) : (
+              !isLoco && (
+                <div className="flex items-center gap-1.5 text-[11px] text-gray-400">
+                  <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>от {formatDate(repairCase.date_recorded)}</span>
+                </div>
+              )
+            )}
           </div>
         )}
 
         <button
           onClick={onClose}
-          className="ml-2 rounded-full p-1 transition-colors hover:bg-gray-100"
+          className={`rounded-full p-1 transition-colors hover:bg-gray-100 ${currentUser?.restricted_access ? "ml-2" : "-ml-1"}`}
         >
           <X className="h-5 w-5 text-gray-400" />
         </button>

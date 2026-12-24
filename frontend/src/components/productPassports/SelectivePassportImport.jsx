@@ -1,3 +1,4 @@
+import { FEEDBACK_LABELS, PASSPORT_LABELS, REPAIR_FIELDS_LABELS } from "../../constants/labels";
 import { useState } from "react";
 import { Download, Loader2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,7 +17,7 @@ export function SelectivePassportImportButton({ direction, buttonClassName }) {
     <>
       <button type="button" className={buttonClassName} onClick={() => setOpen(true)}>
         <Download className="h-4 w-4" aria-hidden="true" />
-        Выборочная загрузка
+        {PASSPORT_LABELS.selectiveImport}
       </button>
       {open && <SelectivePassportImport direction={direction} onClose={() => setOpen(false)} />}
     </>
@@ -66,13 +67,13 @@ function SelectivePassportImport({ direction, onClose }) {
   const selected = candidates.data?.some(({ root_code }) => root_code === rootCode);
 
   return (
-    <PassportDialog title="Выборочная загрузка" onClose={onClose} closeDisabled={upload.isPending}>
+    <PassportDialog title={PASSPORT_LABELS.selectiveImport} onClose={onClose} closeDisabled={upload.isPending}>
       <form className="space-y-4 px-5 pt-2 pb-5" onSubmit={(event) => {
         event.preventDefault();
         if (selected && !upload.isPending && !candidates.isFetching && !candidates.isError) upload.mutate();
       }}>
         <SelectField
-          label={direction === "train" ? "Модель электропоезда" : "Модель локомотива"}
+          label={direction === "train" ? "Модель электропоезда" : REPAIR_FIELDS_LABELS.locomotive_model}
           value={modelId}
           options={models.data}
           placeholder={models.isPending ? "Загрузка моделей…" : "Выберите модель"}
@@ -84,7 +85,7 @@ function SelectivePassportImport({ direction, onClose }) {
             upload.reset();
           }}
         />
-        {models.isError && <p role="alert" className="text-sm text-red-600">Не удалось загрузить модели</p>}
+        {models.isError && <p role="alert" className="text-sm text-red-600">{PASSPORT_LABELS.modelsLoadError}</p>}
         {modelId && (candidates.isFetching ? (
           <p role="status" className="text-sm text-slate-500">Загрузка списка из Омеги…</p>
         ) : candidates.isError ? (
@@ -115,9 +116,9 @@ function SelectivePassportImport({ direction, onClose }) {
         <div className="flex justify-end">
           <button type="submit"
             disabled={!selected || candidates.isFetching || candidates.isError || upload.isPending}
-            className="flex items-center gap-2 rounded-lg bg-[#0064fe] px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
+            className="flex items-center gap-2 rounded-lg bg-[#245BC5] px-4 py-2 text-sm font-medium text-white hover:bg-[#1D4CA8] disabled:opacity-50">
             {upload.isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-            {upload.isPending ? "Загрузка…" : "Загрузить"}
+            {upload.isPending ? FEEDBACK_LABELS.loading : "Загрузить"}
           </button>
         </div>
       </form>

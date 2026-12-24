@@ -1,31 +1,21 @@
 import { useCaseLease } from "../../hooks/useCaseLease";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useLockCase, useUnlockCase } from "../../hooks/api/useCasesApi";
-import { formatFullName } from "../../utils/formatters";
+import {
+  convertCaseToFormData,
+  applyLocoEquipmentSelection,
+  updateCaseField,
+  normalizeInstalledSerials,
+} from "../utils/caseFormData";
 import { useToast } from "../../hooks/useToast";
 
 import api from "../../api/api";
-import {
-  convertCaseToFormData,
-  formatApiError,
-  applyLocoEquipmentSelection,
-  hasPassportScopeChanged,
-  manualFaultyItemsOnScopeChange,
-  normalizeInstalledSerials,
-} from "../../utils/formatters";
+import { useSupplierPreview } from "./useSupplierPreview";
+import { formatFullName, formatApiError, withDefaultManualFaultyItems } from "../../utils/formatters";
 import { useCaseValidation } from "../../hooks/useCaseValidation";
 import { useLocomotiveNumbers } from "../../hooks/api/useReferencesApi";
-
-const getDepth = (item, allMap) => {
-  let depth = 0;
-  let curr = item;
-  while (curr?.parent_id) {
-    curr = allMap.get(curr.parent_id);
-    if (!curr) break;
-    depth++;
-  }
-  return depth;
-};
+import { activeSections } from "../../constants/sections_mask";
+import { getEquipmentPath } from "../../utils/equipmentHierarchy";
 
 /** Управляет редактированием и сохранением случая */
 export const useRepairCaseForm = (repairCase, onUpdate, currentUser) => {
@@ -36,10 +26,11 @@ export const useRepairCaseForm = (repairCase, onUpdate, currentUser) => {
   const [isEditing, setIsEditing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  useCaseLease({
+  const lease = useCaseLease({
     caseId: repairCase.id,
     editing: isEditing,
     saving,
+    lockPath: `/cases/${repairCase.id}/lock`,
     heartbeatPath: `/cases/${repairCase.id}/lock/heartbeat`,
     unlockPath: `/cases/${repairCase.id}/unlock`,
     onError: (error) => {
@@ -58,7 +49,6 @@ export const useRepairCaseForm = (repairCase, onUpdate, currentUser) => {
   const [allEquipment, setAllEquipment] = useState([]);
   const [users, setUsers] = useState([]);
   const [faultyHierarchy, setFaultyHierarchy] = useState(null);
-  const [equipmentChain, setEquipmentChain] = useState([]);
 
   const locomotiveSelection = useLocomotiveNumbers(
     editData?.locomotive_model_id,
@@ -74,63 +64,33 @@ export const useRepairCaseForm = (repairCase, onUpdate, currentUser) => {
     locomotiveSelection,
   );
 
-  useEffect(() => {
-    if (!isEditing || !editData) return;
+  useSupplierPreview(editData, setEditData, isEditing);
 
-    const timer = setTimeout(() => {
-      const targetId =
-        editData.element_equipment_id || editData.component_equipment_id;
-
-      updateSupplierPreview(
-        targetId,
-        editData.locomotive_number,
-        editData.locomotive_model_id,
-      );
-    }, 400);
-
-    return () => clearTimeout(timer);
-  }, [
-    editData?.component_equipment_id,
-    editData?.element_equipment_id,
-    editData?.locomotive_number,
-    editData?.locomotive_model_id,
-  ]);
-
-  useEffect(() => {
-    if (!currentUser?.restricted_access && !isEditing && repairCase) {
-      const targetId =
-        repairCase.element_equipment?.id || repairCase.component_equipment?.id;
-
-      if (
-        targetId &&
-        targetId !== equipmentChain[equipmentChain.length - 1]?.id
-      ) {
-        api
-          .get(`/equipment/equipment-chain/${targetId}`)
-          .then((res) => setEquipmentChain(res.data))
-          .catch((err) => console.error("Ошибка загрузки цепочки:", err));
-      }
-    }
-  }, [repairCase, isEditing, equipmentChain, currentUser?.restricted_access]);
+  const unlock = async () => {
+    const headers = lease.finish();
+    if (headers) await unlockMutation.mutateAsync({ caseId: repairCase.id, headers });
+  };
 
   const handleEditClick = async () => {
-    let acquired = false;
     setLoading(true);
     setShowError(false);
     try {
       let freshCase;
       // Пытаемся заблокировать случай
       try {
-        freshCase = await lockMutation.mutateAsync(repairCase.id);
-        acquired = true;
+        freshCase = await lease.acquire((headers) =>
+          lockMutation.mutateAsync({ caseId: repairCase.id, headers }),
+        );
+        if (!freshCase) return;
       } catch (lockError) {
         console.error("Lock error:", lockError);
         const lockerName = lockError.response?.data?.detail;
         if (lockError.response?.status === 423 && lockerName) {
-          const name = formatFullName(lockerName);
           showToastError(
             "Случай заблокирован",
-            `Случай сейчас редактирует ${name}`,
+            lockerName.startsWith("Случай ")
+              ? lockerName
+              : `Случай сейчас редактирует ${formatFullName(lockerName)}`,
           );
         }
         setLoading(false);
@@ -170,12 +130,11 @@ export const useRepairCaseForm = (repairCase, onUpdate, currentUser) => {
           lvl3: null,
           lvl4: null,
         };
-        let current = equipMap.get(targetId);
-        while (current) {
-          const depth = getDepth(current, equipMap);
-          if (depth <= 4) currentLevels[`lvl${depth}`] = current.id;
-          current = equipMap.get(current.parent_id);
-        }
+        getEquipmentPath(targetId, equipMap)
+          .slice(0, 5)
+          .forEach((item, depth) => {
+            currentLevels[`lvl${depth}`] = item.id;
+          });
 
         setFaultyHierarchy({
           component: freshCase.component_equipment?.id,
@@ -187,9 +146,7 @@ export const useRepairCaseForm = (repairCase, onUpdate, currentUser) => {
       setEditData(convertCaseToFormData(freshCase));
       setIsEditing(true);
     } catch (error) {
-      if (acquired) {
-        await unlockMutation.mutateAsync(repairCase.id).catch(() => {});
-      }
+      await unlock().catch(() => {});
       console.error("Ошибка в handleEditClick:", error);
       showToastError("Ошибка", "Произошла ошибка при загрузке данных");
     } finally {
@@ -234,20 +191,7 @@ export const useRepairCaseForm = (repairCase, onUpdate, currentUser) => {
         };
       }
 
-      const scopeChanged = hasPassportScopeChanged(prev, field, value);
-      return {
-        ...prev,
-        ...(scopeChanged
-          ? {
-              passport_links: [],
-              replacement_items: [],
-              _passport_status: "loading",
-            }
-          : {}),
-        ...relatedFields,
-        [field]: value,
-        ...manualFaultyItemsOnScopeChange(prev, field, value, relatedFields),
-      };
+      return updateCaseField(prev, field, value, relatedFields);
     });
   };
 
@@ -263,38 +207,7 @@ export const useRepairCaseForm = (repairCase, onUpdate, currentUser) => {
     setEditData((prev) => applyLocoEquipmentSelection(prev, data));
   };
 
-  const updateSupplierPreview = async (eqId, locoNum, modelId) => {
-    if (!eqId) {
-      setEditData((prev) =>
-        prev?.supplier_id !== null ? { ...prev, supplier_id: null } : prev,
-      );
-      return;
-    }
-
-    try {
-      const response = await api.post("/cases/resolve-supplier-preview", {
-        equipment_id: eqId,
-        locomotive_number: locoNum,
-        locomotive_model_id: modelId,
-      });
-
-      let newSupplierId = response.data.supplier_id;
-      if (newSupplierId === "None" || newSupplierId === "") {
-        newSupplierId = null;
-      }
-
-      setEditData((prev) => {
-        if (prev && prev.supplier_id !== newSupplierId) {
-          return { ...prev, supplier_id: newSupplierId };
-        }
-        return prev;
-      });
-    } catch (error) {
-      console.error("Ошибка при предиктивном расчете поставщика:", error);
-    }
-  };
-
-  const handleSave = async () => {
+  const handleSave = async (notesPayload) => {
     if (validation.hasErrors) {
       setShowError(true);
       return false;
@@ -302,28 +215,51 @@ export const useRepairCaseForm = (repairCase, onUpdate, currentUser) => {
 
     setSaving(true);
     try {
-      // После сна браузера аренда могла истечь; повторно проверяем доступ до записи.
-      await api.post(`/cases/${repairCase.id}/lock`);
       const cleanedData = { ...editData };
 
       if (currentUser?.role !== "superadmin") {
         delete cleanedData.user_id;
       }
 
+      const passportLinks = cleanedData.passport_links || [];
+      const manualRows = cleanedData.manual_faulty_items || [];
+      if (manualRows.length && (!cleanedData.passport_id || cleanedData._passport_status === "ready")) {
+        // Дополняем только роли, уже расписанные по секциям: старые общие сведения не переносим.
+        const manualRoles = new Set(manualRows.map(({ role }) => role));
+        const requiredRoles = cleanedData.passport_id ? cleanedData._passport_required_roles || [] : [];
+        cleanedData.manual_faulty_items = withDefaultManualFaultyItems(
+          manualRows,
+          activeSections(cleanedData.section_mask).map(({ bit }) => bit),
+          {
+            lvl3: manualRoles.has("component") && cleanedData.component_equipment_id,
+            lvl4: manualRoles.has("element") && cleanedData.element_equipment_id,
+          },
+          [...requiredRoles, ...passportLinks.map(({ role }) => role)],
+        );
+      }
+
+      const installedNodes = new Set((cleanedData.replacement_items || []).map(({ node_id }) => node_id));
+      const passportReplacementRoles = new Set(
+        passportLinks.filter(({ node_id }) => installedNodes.has(node_id)).map(({ role }) => role),
+      );
       const quantityMap = [
         { qtyField: "component_quantity", idField: "component_equipment_id" },
         { qtyField: "element_quantity", idField: "element_equipment_id" },
         {
           qtyField: "new_component_quantity",
           idField: "new_component_equipment_id",
+          installedRole: "component",
         },
         {
           qtyField: "new_element_quantity",
           idField: "new_element_equipment_id",
+          installedRole: "element",
         },
       ];
 
-      quantityMap.forEach(({ qtyField, idField }) => {
+      quantityMap.forEach(({ qtyField, idField, installedRole }) => {
+        // У разных паспортных типов нет единого ID, но число экземпляров остаётся.
+        if (passportReplacementRoles.has(installedRole)) return;
         if (qtyField in cleanedData) {
           const val = cleanedData[qtyField];
           const hasEquipment = !!cleanedData[idField];
@@ -370,33 +306,37 @@ export const useRepairCaseForm = (repairCase, onUpdate, currentUser) => {
         "investigation_reason_id",
       ];
 
-      const processObj = (obj) => {
-        Object.keys(obj).forEach((key) => {
-          const val = obj[key];
-          if (
-            idFields.includes(key) ||
-            warrantyIdFields.includes(key) ||
-            key.includes("date")
-          ) {
+      const normalizeFields = (obj) =>
+        Object.fromEntries(
+          Object.entries(obj).map(([key, value]) => {
             if (
-              val === "" ||
-              val === undefined ||
-              (typeof val === "string" && val.includes("_"))
+              (idFields.includes(key) ||
+                warrantyIdFields.includes(key) ||
+                key.includes("date")) &&
+              (value === "" ||
+                value === undefined ||
+                (typeof value === "string" && value.includes("_")))
             ) {
-              obj[key] = null;
+              return [key, null];
             }
-          }
-        });
+            return [key, value];
+          }),
+        );
+
+      const normalizeCase = (data) => {
+        const normalized = normalizeFields(data);
+        for (const key of ["warranty_work", "waybill_doc"]) {
+          if (data[key]) normalized[key] = normalizeFields(data[key]);
+        }
+        return normalized;
       };
 
-      processObj(cleanedData);
-      if (cleanedData.warranty_work) processObj(cleanedData.warranty_work);
-      if (cleanedData.waybill_doc) processObj(cleanedData.waybill_doc);
-
-      const initialData = convertCaseToFormData(repairCase);
+      // Пустая строка и null — одна и та же незаполненная дата при сравнении.
+      const initialData = normalizeCase(convertCaseToFormData(repairCase));
+      const currentData = normalizeCase(cleanedData);
       const payload = normalizeInstalledSerials(
-        getDirtyValues(initialData, cleanedData),
-        cleanedData,
+        getDirtyValues(initialData, currentData),
+        currentData,
       );
       delete payload.locomotive_identity_locked;
       delete payload.id;
@@ -407,19 +347,15 @@ export const useRepairCaseForm = (repairCase, onUpdate, currentUser) => {
       // Расхождение с предпросмотром требует сохранения, поставщика вычисляет сервер
       const refreshSupplier = "supplier_id" in payload;
       delete payload.supplier_id;
+      Object.assign(payload, notesPayload);
       if (!refreshSupplier && Object.keys(payload).length === 0) {
-        await unlockMutation.mutateAsync(repairCase.id);
-        setIsEditing(false);
-        setSaving(false);
+        await handleCancelEdit();
         return true;
       }
 
-      if (currentUser?.role === "superadmin" && cleanedData.user_id) {
-        payload.user_id = cleanedData.user_id;
-      }
-
       payload.expected_revision = editData.expected_revision;
-      await onUpdate(payload);
+      await onUpdate(payload, await lease.forSave());
+      lease.finish();
 
       setIsEditing(false);
       setEditData(null);
@@ -446,7 +382,7 @@ export const useRepairCaseForm = (repairCase, onUpdate, currentUser) => {
 
   const handleCancelEdit = async () => {
     try {
-      await unlockMutation.mutateAsync(repairCase.id);
+      await unlock();
     } catch (err) {
       console.error("Ошибка при снятии блокировки:", err);
     }
@@ -509,7 +445,6 @@ export const useRepairCaseForm = (repairCase, onUpdate, currentUser) => {
     allEquipment,
     users,
     faultyHierarchy,
-    equipmentChain,
     validation,
     showError,
     setShowError,

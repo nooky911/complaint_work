@@ -1,4 +1,4 @@
-import { REPAIR_FIELDS_LABELS, SHARED_LABELS } from "../../constants/labels";
+import { FORM_HINT_LABELS, REPAIR_FIELDS_LABELS, SHARED_LABELS } from "../../constants/labels";
 import { formatWagonNumbers } from "../../utils/formatters";
 import {
   DataField,
@@ -38,7 +38,7 @@ export function TrainIdentityFields({
         isDisabled={!data.train.train_model_id}
         placeholder={
           data.train.train_model_id
-            ? "Выберите номер или найдите его"
+            ? FORM_HINT_LABELS.selectVehicleNumber
             : "Сначала выберите тип поезда"
         }
         isLoading={passports.isFetching}

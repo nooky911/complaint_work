@@ -1,4 +1,7 @@
-import { SHARED_LABELS } from "../../constants/labels";
+import { UnderlinedTabs } from "../../components/common/UnderlinedTabs";
+import { usePassportComposition, resetLocoPassportInstances } from "../../hooks/api/usePassportComposition";
+import { PassportCompositionWarning } from "../../components/equipment/PassportCaseEquipment";
+import { ACTION_LABELS, CASE_VIEW_LABELS, SHARED_LABELS } from "../../constants/labels";
 import { useState } from "react";
 import {
   CaseFormWindow,
@@ -10,12 +13,16 @@ import { useBodyScrollLock } from "../../hooks/useBodyScrollLock";
 import { TabButton } from "../../components/Components";
 import { CaseHeader } from "../../components/RepairCase/CaseHeader";
 import { GeneralInfo } from "../../components/RepairCase/GeneralInfo";
-import { FaultyEquipmentBlock } from "../../components/RepairCase/FaultyEquipmentBlock";
-import { RepairExecutionBlock } from "../../components/RepairCase/RepairExecutionBlock";
+import {
+  LocoFaultyEquipmentBlock as FaultyEquipmentBlock,
+  LocoRepairExecutionBlock as RepairExecutionBlock,
+} from "../equipment/components/LocoEquipmentEditors";
+import { getCurrentSupplierPreview } from "../utils/caseFormData";
 import { WarrantyWork } from "../../components/RepairCase/WarrantyWork";
 import { TtnBlocks } from "../../components/RepairCase/TtnBlocks";
 import { CaseValidationToast } from "../../components/Toast/CaseValidationToast";
 import { ErrorToast } from "../../components/Toast/ErrorToast";
+import { DeleteConfirmDialog } from "../../components/common/DeleteConfirmDialog";
 import { CaseDocuments } from "../../components/RepairCase/CaseDocuments";
 
 export function CreateRepairCase({ onClose, onCreated, currentUser }) {
@@ -41,16 +48,23 @@ export function CreateRepairCase({ onClose, onCreated, currentUser }) {
     serverError,
     closeServerError,
     pendingFiles,
+    attachmentError,
     uploading,
     addPendingFiles,
     removePendingFile,
     addPendingLink,
   } = useCreateRepairCase(onCreated, currentUser);
 
+  const passportComposition = usePassportComposition(formData.passport_id, () => {
+    resetLocoPassportInstances(formData, updateField);
+    setActiveTab("details");
+  });
+
   // Блок скролл body когда модальное окно открыто
   useBodyScrollLock(true);
 
   const onAttemptCreate = async () => {
+    if (passportComposition.changed) return;
     if (validation.hasErrors) {
       setShowError(true);
       setShowToast(true);
@@ -64,10 +78,27 @@ export function CreateRepairCase({ onClose, onCreated, currentUser }) {
     }
   };
 
+  if (attachmentError) {
+    return (
+      <DeleteConfirmDialog
+        show
+        fileName={null}
+        title="Случай создан. Не все документы прикреплены"
+        message={`${attachmentError} Осталось файлов: ${pendingFiles.length}. Можно повторить загрузку сейчас или прикрепить их позже в карточке случая.`}
+        confirmLabel="Повторить загрузку"
+        cancelLabel={ACTION_LABELS.close}
+        busyLabel="Загрузка..."
+        isDeleting={saving}
+        onCancel={onCreated}
+        onConfirm={handleCreate}
+      />
+    );
+  }
+
   // Заглушка для данных при создании нового случая
   const mockCaseForHeader = {
     id: "NEW",
-    displayIndex: "Новый",
+    displayIndex: CASE_VIEW_LABELS.newCase,
     status: "Новый случай",
     creator_full_name: currentUser?.full_name || "Вы",
     date_recorded: new Date().toISOString(),
@@ -96,18 +127,20 @@ export function CreateRepairCase({ onClose, onCreated, currentUser }) {
     >
       <CaseHeader
         repairCase={mockCaseForHeader}
-        displayId="Новый"
+        displayId={CASE_VIEW_LABELS.newCase}
         status={null}
         isEditing={true}
         references={references}
+        ownerError={showError && validation.isOwnerMissing}
         editData={formData}
-        onClose={onClose}
+        supplierPreview={getCurrentSupplierPreview(formData)}
+        onClose={() => { if (!saving) onClose(); }}
         currentUser={currentUser}
         users={users}
         updateField={updateField}
       />
 
-      <div className="flex gap-8 border-b border-gray-200 bg-gray-50 px-6 pt-2">
+      <UnderlinedTabs activeTab={activeTab} className="flex gap-8 border-b border-gray-200 bg-gray-50 px-6 pt-2">
         <TabButton
           active={activeTab === "details"}
           onClick={() => setActiveTab("details")}
@@ -123,7 +156,7 @@ export function CreateRepairCase({ onClose, onCreated, currentUser }) {
           onClick={() => setActiveTab("movement")}
           label={SHARED_LABELS.movement}
         />
-      </div>
+      </UnderlinedTabs>
 
       {loading ? (
         <div className="flex h-64 items-center justify-center">
@@ -151,7 +184,6 @@ export function CreateRepairCase({ onClose, onCreated, currentUser }) {
               references={references}
               allEquipment={allEquipment}
               handleEquipmentSelect={handleEquipmentSelect}
-              faultyValidation={validation.faultyValidation}
               validation={validation}
               showError={showError}
             />
@@ -164,12 +196,11 @@ export function CreateRepairCase({ onClose, onCreated, currentUser }) {
               references={references}
               allEquipment={allEquipment}
               faultyHierarchy={faultyHierarchy}
-              blockType={validation.blockType}
               validation={validation}
               showError={showError}
             />
             <CaseDocuments
-              isEditing={true}
+              isEditing={!saving}
               pendingFiles={pendingFiles}
               onAddFiles={addPendingFiles}
               onRemoveFile={removePendingFile}
@@ -178,6 +209,7 @@ export function CreateRepairCase({ onClose, onCreated, currentUser }) {
           </div>
           {activeTab === "reclamation" && (
             <WarrantyWork
+              showError={showError}
               isEditing={true}
               currentData={formData}
               repairCase={{}}
@@ -187,6 +219,7 @@ export function CreateRepairCase({ onClose, onCreated, currentUser }) {
           )}
           {activeTab === "movement" && (
             <TtnBlocks
+              joinedHeader
               isEditing={true}
               ttnData={formData}
               updateField={updateTtnField}
@@ -198,12 +231,13 @@ export function CreateRepairCase({ onClose, onCreated, currentUser }) {
         </div>
       )}
 
+      <PassportCompositionWarning {...passportComposition} />
       <CaseFormActions
         creating
         editing
         saving={saving}
         uploading={uploading}
-        loading={loading}
+        loading={loading || passportComposition.changed}
         onCancel={onClose}
         onSave={onAttemptCreate}
       />

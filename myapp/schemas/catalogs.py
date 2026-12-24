@@ -1,6 +1,6 @@
 import re
 from typing import Annotated
-from pydantic import BaseModel, ConfigDict, AfterValidator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 
 class MalfunctionUpdate(BaseModel):
@@ -53,3 +53,29 @@ def validate_equipment_name(value):
 
 
 EquipmentName = Annotated[str, AfterValidator(validate_equipment_name)]
+
+
+class CatalogItemData(BaseModel):
+    """Наименование, родитель и явный поставщик позиции"""
+
+    name: EquipmentName = Field(min_length=1, max_length=1000)
+    parent_id: int | None = None
+    supplier_id: int | None = None
+
+
+class CatalogNameData(BaseModel):
+    """Название создаваемой или переименовываемой записи"""
+
+    name: str = Field(min_length=1, max_length=255)
+
+
+class CopyMalfunctionsData(BaseModel):
+    """Источник связей из оборудования того же направления"""
+
+    source_equipment_id: int = Field(gt=0)
+
+
+class AttachMalfunctionsData(BaseModel):
+    """Набор существующих неисправностей для одной операции привязки"""
+
+    malfunction_ids: list[int] = Field(min_length=1, max_length=1000)

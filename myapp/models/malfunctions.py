@@ -8,12 +8,10 @@ class Malfunction(Base):
     """Виды неисправностей"""
 
     __tablename__ = "malfunctions"
-
     __table_args__ = (Index("idx_malfunction_defect_name", "defect_name"),)
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     defect_name: Mapped[str] = mapped_column(Text)
-
     repair_cases: Mapped[list["RepairCaseEquipment"]] = relationship(
         "RepairCaseEquipment", back_populates="malfunction"
     )

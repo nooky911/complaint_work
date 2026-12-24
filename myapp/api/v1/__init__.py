@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from .endpoints.__init__ import endpoints_router
+from .endpoints import endpoints_router
 
 v1_router = APIRouter(prefix="/v1")
 

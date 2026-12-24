@@ -15,6 +15,20 @@ router = APIRouter(
 )
 
 
+def set_access_cookie(response: Response, user) -> None:
+    """Выдаёт cookie текущей версии сеанса"""
+    access_token = create_access_token(data={"sub": str(user.id), "ver": user.auth_version})
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        httponly=True,
+        max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        secure=False,  # Для HTTP
+        samesite="lax",
+        path="/",
+    )
+
+
 @router.post(
     "/login",
     status_code=status.HTTP_200_OK,
@@ -26,7 +40,7 @@ async def login_user(
     password: Annotated[str, Form()],
     session: Annotated[AsyncSession, Depends(get_db)],
 ):
-    """Аутентифицирует пользователя и возвращает JWT токен в куках и в теле ответа"""
+    """Аутентифицирует пользователя и выдаёт JWT в cookie"""
 
     user = await UserService.get_by_login(session, login)
 
@@ -43,17 +57,7 @@ async def login_user(
             detail="Аккаунт деактивирован",
         )
 
-    access_token = create_access_token(data={"sub": str(user.id), "ver": user.auth_version})
-
-    response.set_cookie(
-        key="access_token",
-        value=access_token,
-        httponly=True,
-        max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-        secure=False,  # Для HTTP
-        samesite="lax",
-        path="/",
-    )
+    set_access_cookie(response, user)
 
     return {
         "user": {"id": user.id, "login": user.login, "role": user.role},

@@ -1,22 +1,21 @@
-import api from "./api";
+import { fileApi } from "./files";
 
-/** Загружает отложенные файлы и ссылки после создания случая любого направления */
-export async function uploadPendingCaseFiles(
-  caseId,
-  files,
-  category = "primary",
-) {
+/** После каждого подтверждённого запроса оставляет в очереди только несохранённые документы */
+export async function uploadPendingCaseFiles(caseId, files, onRemaining) {
   const uploads = files.filter((file) => !file.isLink);
+  const links = files.filter((file) => file.isLink);
   if (uploads.length) {
-    const form = new FormData();
-    form.append("category", category);
-    uploads.forEach((file) => form.append("files", file.file ?? file));
-    await api.post(`/files/cases/${caseId}/upload-files`, form);
+    await fileApi.uploadFile(
+      caseId,
+      "primary",
+      uploads.map((item) => item.file ?? item),
+      null,
+      true,
+    );
+    onRemaining?.(links);
   }
-  for (const file of files.filter((item) => item.isLink)) {
-    const form = new FormData();
-    form.append("existing_file_id", file.existingFileId);
-    form.append("category", category);
-    await api.post(`/files/cases/${caseId}/link-file`, form);
+  for (const [index, link] of links.entries()) {
+    await fileApi.linkExistingFile(caseId, link.existingFileId, "primary");
+    onRemaining?.(links.slice(index + 1));
   }
 }

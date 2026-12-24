@@ -1,3 +1,4 @@
+import { ACTION_LABELS } from "../../constants/labels";
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Link } from "lucide-react";
@@ -8,8 +9,8 @@ import { useOmegaStockItems } from "../../hooks/api/useOmegaStockApi";
 import {
   formatOmegaStockValue,
   getStockDirection,
-  canLinkStockCases,
 } from "../../utils/omegaStockFormatters";
+import { canEditDirection } from "../../utils/userSections";
 import { StockCaseLinkModal } from "./StockCaseLinkModal";
 import { StockDocumentFiles } from "./StockDocumentFiles";
 
@@ -18,7 +19,7 @@ export function StockDocumentDetails({ kind, document }) {
   const { user } = useAuth();
   const location = useLocation();
   const direction = getStockDirection(location, user);
-  const canLink = canLinkStockCases(user, direction);
+  const canLink = canEditDirection(user, direction);
   const [linkOpen, setLinkOpen] = useState(false);
   const topScrollRef = useRef(null);
   const tableScrollRef = useRef(null);
@@ -54,18 +55,18 @@ export function StockDocumentDetails({ kind, document }) {
   return (
     <div className="w-full min-w-0 border-l-4 border-indigo-400 bg-slate-200/70 px-3 py-3 md:px-4">
       <section className="min-w-0 overflow-hidden rounded-lg border border-slate-300 bg-slate-50 shadow-sm">
-        <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
-          <h3 className="text-sm font-black text-slate-900">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 pt-3 pb-1.75">
+          <h3 className="text-sm font-bold tracking-normal text-slate-900">
             Состав документа
           </h3>
           {canLink && (
             <button
               type="button"
               onClick={() => setLinkOpen(true)}
-              className="inline-flex items-center gap-[6.8px] rounded-lg bg-indigo-600 px-[10.2px] py-[6.8px] text-[11.9px] leading-[17px] font-bold text-white hover:bg-indigo-700"
+              className="inline-flex items-center gap-[6.8px] rounded-lg bg-indigo-600 px-[10.2px] py-[6.8px] text-[11.9px] leading-4.25 font-bold text-white hover:bg-indigo-700"
             >
               <Link className="h-[13.6px] w-[13.6px]" />
-              Связать со случаем
+              {ACTION_LABELS.linkCase}
             </button>
           )}
         </div>
@@ -107,7 +108,7 @@ export function StockDocumentDetails({ kind, document }) {
               className="w-full max-w-full overflow-x-auto overscroll-x-contain"
             >
               <table className="w-max min-w-full text-left text-xs">
-                <thead className="bg-slate-200 text-[10px] font-black tracking-wide text-slate-600 uppercase">
+                <thead className="bg-slate-200 text-[10px] font-bold tracking-wide text-slate-700 uppercase">
                   <tr>
                     {STOCK_ITEM_COLUMNS[kind].map((column) => (
                       <th
@@ -125,7 +126,7 @@ export function StockDocumentDetails({ kind, document }) {
                       {STOCK_ITEM_COLUMNS[kind].map((column) => (
                         <td
                           key={column.key}
-                          className="max-w-80 px-3 py-2 align-top break-words text-slate-700"
+                          className="max-w-80 px-3 py-2 align-top font-normal wrap-break-word text-slate-900"
                         >
                           {formatOmegaStockValue(
                             item[column.key],

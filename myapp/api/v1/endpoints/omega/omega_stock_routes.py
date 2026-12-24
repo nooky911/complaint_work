@@ -3,8 +3,10 @@ import oracledb
 from datetime import date
 from typing import Annotated, Awaitable, Literal, TypeVar
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myapp.api.v1.endpoints.omega import OmegaDownloadPath
 from myapp.auth.dependencies import (
     require_editor_or_superadmin,
     require_viewer_or_higher,
@@ -24,8 +26,9 @@ from myapp.schemas.omega.omega_stock import (
     OmegaStockCaseFilterRequest,
 )
 from myapp.services import CaseValidationError
-from myapp.services.omega_services.omega_stock_service import OmegaStockService
-from myapp.services.omega_services.stock_case_link_service import StockCaseLinkService
+from myapp.services.stock.omega_stock_service import OmegaStockService
+from myapp.services.stock.stock_case_link_service import StockCaseLinkService
+from myapp.validators.file_validator import MAX_CASE_SIZE
 
 router = APIRouter(prefix="/omega-stock", tags=["Склад Omega"])
 logger = logging.getLogger(__name__)
@@ -302,20 +305,19 @@ async def get_document_file(
     document_id: Annotated[int, Path(ge=1)],
     file_id: Annotated[int, Path(ge=1)],
     _user: Annotated[User, Depends(require_viewer_or_higher)],
+    target: OmegaDownloadPath,
 ):
-    file = await _read(service.get_file(kind, document_id, file_id))
-    if file is None:
-        raise HTTPException(status_code=404, detail="Вложение не найдено")
-    content = file
-    media_type = (
-        "application/pdf" if content.startswith(b"%PDF") else "application/octet-stream"
+    size = await _read(
+        service.get_file(kind, document_id, file_id, target, max_size=MAX_CASE_SIZE)
     )
-    extension = ".pdf" if media_type == "application/pdf" else ""
-    return Response(
-        content=content,
-        media_type=media_type,
-        headers={
-            "Content-Disposition": f'inline; filename="omega-{file_id}{extension}"',
-            "Cache-Control": "no-store",
-        },
+    if size is None:
+        raise HTTPException(status_code=404, detail="Вложение не найдено")
+    with target.open("rb") as stream:
+        pdf = stream.read(4) == b"%PDF"
+    return FileResponse(
+        target,
+        media_type="application/pdf" if pdf else "application/octet-stream",
+        filename=f"omega-{file_id}" + (".pdf" if pdf else ""),
+        content_disposition_type="inline",
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
     )

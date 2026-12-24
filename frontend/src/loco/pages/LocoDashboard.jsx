@@ -1,3 +1,6 @@
+import { getCaseTargetFromSearch } from "../../utils/userSections";
+import { useClearCaseTarget } from "../../hooks/useClearCaseTarget";
+import { useLocation } from "react-router-dom";
 import React, { lazy, Suspense, useState, useEffect, useMemo } from "react";
 
 // Компоненты
@@ -7,6 +10,7 @@ import { DashboardToolbar } from "../../components/shared/DashboardToolbar";
 // Утилиты и Константы
 import { INITIAL_FILTERS } from "../../constants/filters";
 import { countActiveFilters, readSavedFilters } from "../../utils/filterUtils";
+import { canFilterLocoTeamCases } from "../../utils/userSections";
 import { useAuth } from "../../context/AuthContext";
 import { logger } from "../../utils/logger";
 import {
@@ -30,7 +34,7 @@ const CreateRepairCase = lazy(() =>
   })),
 );
 const FilterSidebar = lazy(() =>
-  import("../components/FilterSidebar").then((module) => ({
+  import("../../components/filters/FilterSidebar").then((module) => ({
     default: module.FilterSidebar,
   })),
 );
@@ -40,7 +44,7 @@ function WindowLoading() {
   return (
     <div
       role="status"
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/10 backdrop-blur-sm"
+      className="fixed inset-0 z-110 flex items-center justify-center bg-black/10 backdrop-blur-sm"
     >
       <div className="flex items-center gap-3 rounded-xl bg-white p-6 text-sm font-bold text-slate-900 shadow-lg">
         <div
@@ -55,6 +59,12 @@ function WindowLoading() {
 
 export default React.memo(function LocoDashboard() {
   const { user } = useAuth();
+  const clearCaseTarget = useClearCaseTarget();
+  const { search: locationSearch, state } = useLocation();
+  const { profileFilters, taskTarget, caseTarget = getCaseTargetFromSearch(locationSearch) } = state ?? {};
+  const targetNumber = (taskTarget ?? caseTarget)?.number;
+  const [openTaskTarget, setOpenTaskTarget] = useState(Boolean(taskTarget));
+  const [targetCaseId, setTargetCaseId] = useState((taskTarget ?? caseTarget)?.caseId);
   const currentUser =
     user?.direction === "train" && user?.role !== "superadmin"
       ? { ...user, role: "viewer" }
@@ -62,50 +72,56 @@ export default React.memo(function LocoDashboard() {
   const restricted = !!currentUser?.restricted_access;
   const filtersStorageKey = restricted
     ? `restrictedFilters:${currentUser.id}`
-    : "appliedFilters";
+    : `appliedFilters:${currentUser?.id}`;
   // --- ПАГИНАЦИЯ ---
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 25;
 
   // --- СОСТОЯНИЯ СПИСКА ---
   const [sortOrder, setSortOrder] = useState("desc");
-  const [selectedCase, setSelectedCase] = useState(null);
+  const [manualCase, setSelectedCase] = useState(null);
   const [selectedCaseIndex, setSelectedCaseIndex] = useState(null);
-  const [loadingText, setLoadingText] = useState("Загрузка карточки...");
-  const [loadingDetail, setLoadingDetail] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [quickCaseNumber, setQuickCaseNumber] = useState(null);
 
   // --- СОСТОЯНИЯ ФИЛЬТРОВ ---
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [filterLoaded, setFilterLoaded] = useState(false);
-  const [appliedFilters, setAppliedFilters] = useState(() =>
-    readSavedFilters(filtersStorageKey),
+  const canFilterTeam = canFilterLocoTeamCases(currentUser);
+  const [storedFilters, setAppliedFilters] = useState(() =>
+    profileFilters
+      ? { ...INITIAL_FILTERS, ...profileFilters }
+      : { ...readSavedFilters(filtersStorageKey), user_id: [], my_responsibility: null },
   );
+  const appliedFilters = useMemo(() => ({
+    ...storedFilters,
+    my_team_only: canFilterTeam ? storedFilters.my_team_only : null,
+  }), [canFilterTeam, storedFilters]);
 
   // Сохраняем фильтры в localStorage при изменении
   useEffect(() => {
+    if (profileFilters) return;
     try {
-      localStorage.setItem(filtersStorageKey, JSON.stringify(appliedFilters));
+      localStorage.setItem(filtersStorageKey, JSON.stringify({ ...appliedFilters, user_id: [], my_responsibility: null }));
     } catch (error) {
       logger.error("Не удалось сохранить фильтры", error);
     }
-  }, [appliedFilters, filtersStorageKey]);
+  }, [appliedFilters, filtersStorageKey, profileFilters]);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   // Debounced фильтры для оптимизации
   const debouncedAppliedFilters = useDebouncedValue(appliedFilters, 300);
   const effectiveFilters = useMemo(
     () =>
-      quickCaseNumber
+      targetCaseId ? (restricted ? { display_number: targetNumber } : { case_id: targetCaseId }) : quickCaseNumber
         ? { display_number: quickCaseNumber }
         : debouncedAppliedFilters,
-    [quickCaseNumber, debouncedAppliedFilters],
+    [targetCaseId, restricted, targetNumber, quickCaseNumber, debouncedAppliedFilters],
   );
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [debouncedAppliedFilters, sortOrder, quickCaseNumber]);
+  }, [debouncedAppliedFilters, sortOrder, quickCaseNumber, targetCaseId]);
 
   // React Query хуки
   const {
@@ -115,6 +131,9 @@ export default React.memo(function LocoDashboard() {
     refetch: refetchCases,
   } = useCasesList(effectiveFilters, sortOrder, currentPage, itemsPerPage);
   const cases = casesData.items || [];
+  const taskCase = openTaskTarget ? cases.find((item) => item.id === taskTarget?.caseId) : null;
+  const selectedCase = manualCase || taskCase;
+  const openingTask = taskCase != null && taskCase.id === selectedCase?.id;
   const totalCount = casesData.total || 0;
   const totalPages = Math.ceil(totalCount / itemsPerPage) || 1;
 
@@ -149,47 +168,44 @@ export default React.memo(function LocoDashboard() {
     }
   }, [listError, detailError]);
 
-  const handleCaseUpdate = (payload) => {
+  const handleCaseUpdate = (payload, headers) => {
     return updateCaseMutation.mutateAsync({
       caseId: selectedCase.id,
       data: payload,
+      headers,
     });
   };
 
-  const handleCaseDelete = (deletedId) => {
-    try {
-      deleteCaseMutation.mutate(deletedId, {
-        onSuccess: () => {
-          setSelectedCase(null);
-          setSelectedCaseIndex(null);
-          logger.log("Случай успешно удален:", deletedId);
-        },
-        onError: (error) => {
-          logger.error("Ошибка удаления случая:", error);
-        },
-      });
-    } catch (error) {
-      logger.error("Ошибка удаления случая:", error);
-    }
-  };
+  const handleCaseDelete = (caseId, revision) =>
+    deleteCaseMutation.mutateAsync({ caseId, revision });
 
   const handleCaseClick = React.useCallback(async (caseItem) => {
     setSelectedCaseIndex(caseItem.display_number);
+    setOpenTaskTarget(false);
     setSelectedCase(caseItem);
     logger.log("Выбран случай:", caseItem.id);
   }, []);
 
   const handleApplyFilters = (newFilters) => {
+    clearCaseTarget();
+    setTargetCaseId(undefined);
+    setOpenTaskTarget(false);
     setQuickCaseNumber(null);
     setAppliedFilters(newFilters);
   };
 
   const handleClearAllFilters = () => {
+    clearCaseTarget();
+    setTargetCaseId(undefined);
+    setOpenTaskTarget(false);
     setQuickCaseNumber(null);
     setAppliedFilters(INITIAL_FILTERS);
   };
 
-  const activeCount = quickCaseNumber ? 0 : countActiveFilters(appliedFilters);
+  const selectedCaseNumber = targetCaseId
+    ? targetNumber ?? cases.find(({ id }) => id === targetCaseId)?.display_number
+    : quickCaseNumber;
+  const activeCount = targetCaseId || quickCaseNumber ? 0 : countActiveFilters(appliedFilters);
 
   // Функция экспорта
   const handleExport = async () => {
@@ -197,7 +213,7 @@ export default React.memo(function LocoDashboard() {
       setIsExporting(true);
       const { exportCasesToExcel } = await import("../../api/export");
       await exportCasesToExcel(
-        quickCaseNumber ? { display_number: quickCaseNumber } : appliedFilters,
+        targetCaseId ? (restricted ? { display_number: targetNumber } : { case_id: targetCaseId }) : quickCaseNumber ? { display_number: quickCaseNumber } : appliedFilters,
       );
     } catch (error) {
       logger.log("Экспорт завершен с ошибкой:", error.message);
@@ -229,28 +245,31 @@ export default React.memo(function LocoDashboard() {
           onSort={() =>
             setSortOrder((prev) => (prev === "desc" ? "asc" : "desc"))
           }
-          quickCaseNumber={quickCaseNumber}
+          quickCaseNumber={selectedCaseNumber}
           onCaseNumberChange={(number) => {
             setCurrentPage(1);
+            clearCaseTarget();
+            setTargetCaseId(undefined);
+            setOpenTaskTarget(false);
             setQuickCaseNumber(number);
           }}
           totalCount={totalCount}
           restricted={restricted}
-          isSuperadmin={currentUser?.role === "superadmin"}
+
           handleExport={handleExport}
           isExporting={isExporting}
-          canCreate={currentUser?.role !== "viewer"}
+          canCreate={["editor", "superadmin"].includes(currentUser?.role)}
           onCreate={() => setIsCreateModalOpen(true)}
         />
       }
     >
       {/* ЛОАДЕР ДЕТАЛЕЙ */}
-      {(loadingDetail || loadingDetailFromQuery) && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/10 backdrop-blur-sm">
+      {loadingDetailFromQuery && (
+        <div className="fixed inset-0 z-110 flex items-center justify-center bg-black/10 backdrop-blur-sm">
           <div className="flex flex-col items-center gap-4 rounded-2xl bg-white p-8 shadow-2xl">
             <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-600 border-t-transparent"></div>
-            <span className="text-sm font-bold tracking-tight text-slate-800 uppercase">
-              {loadingText}
+            <span className="text-sm font-bold text-slate-800 uppercase">
+              Загрузка карточки...
             </span>
           </div>
         </div>
@@ -270,16 +289,17 @@ export default React.memo(function LocoDashboard() {
         {/* МОДАЛЬНОЕ ОКНО ДЕТАЛЕЙ */}
         {selectedCase && (
           <RepairCaseDetails
+            initialTab={openingTask ? "notes" : "details"}
+            initialTaskId={openingTask ? taskTarget?.id : null}
             currentUser={currentUser}
             repairCase={selectedCaseDetail || selectedCase}
             onClose={() => {
+              setOpenTaskTarget(false);
               setSelectedCase(null);
             }}
             caseIndex={selectedCase?.display_number || selectedCaseIndex}
             onUpdate={handleCaseUpdate}
             onDelete={handleCaseDelete}
-            setLoadingDetail={setLoadingDetail}
-            setLoadingText={setLoadingText}
           />
         )}
 

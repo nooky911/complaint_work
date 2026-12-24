@@ -6,10 +6,9 @@ from .cases import (
     CaseDetail,
     SupplierPreviewRequest,
 )
-from .warranty import WarrantyWorkUpdate, WarrantyWorkResponse
-from myapp.loco.schemas.filters import FilterOptionsResponse, CaseFilterParams
+from .warranty import WarrantyWorkBase, WarrantyWorkResponse
 from .references import AuxiliaryItem
-from .waybill import WaybillDocUpdate, WaybillDocResponse
+from .waybill import WaybillDocBase, WaybillDocResponse
 
 __all__ = [
     # Схемы для случаев
@@ -20,14 +19,11 @@ __all__ = [
     "CaseDetail",
     "SupplierPreviewRequest",
     # Схемы для Рекламационной работы
-    "WarrantyWorkUpdate",
+    "WarrantyWorkBase",
     "WarrantyWorkResponse",
-    # Схемы для Фильтров
-    "FilterOptionsResponse",
-    "CaseFilterParams",
     # Базовая схема для таблиц формата id, name
     "AuxiliaryItem",
     # Схемы для ТТН документов
-    "WaybillDocUpdate",
+    "WaybillDocBase",
     "WaybillDocResponse",
 ]

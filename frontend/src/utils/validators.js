@@ -1,5 +1,6 @@
 import { EMPTY_FILTER_VALUE } from "../constants/filters";
-import { DATE_MASK, normalizeDateForInput } from "./formatters.js";
+import { DATE_MASK, formatToDB, normalizeDateForInput } from "./formatters.js";
+import { getBusinessDate } from "./businessDate.js";
 
 export const EQUIPMENT_NAME_SPACE_ERROR =
   'В наименовании оборудования используйте "_" вместо пробелов';
@@ -18,50 +19,19 @@ export const MANUFACTURE_DATE_ERROR =
 export const isValidManufactureDate = (value) =>
   value == null || !/\p{L}/u.test(String(value));
 
-export const isValidDate = (dateValue, checkFuture = true) => {
+export const isValidDate = (dateValue, checkFuture = true, today = null) => {
   if (!dateValue || dateValue === DATE_MASK) return true;
-
+  let day;
   if (dateValue instanceof Date) {
-    const isValid = !isNaN(dateValue.getTime());
-    if (!isValid) return false;
-
-    if (checkFuture) {
-      const now = new Date();
-      now.setHours(23, 59, 59, 999);
-      return dateValue <= now;
-    }
-    return true;
-  }
-
-  if (typeof dateValue === "string") {
+    if (Number.isNaN(dateValue.getTime())) return false;
+    day = getBusinessDate(dateValue);
+  } else {
+    if (typeof dateValue !== "string") return false;
     if (dateValue.trim() === "") return true;
-    if (dateValue.includes("_")) return false;
-
-    const normalized = normalizeDateForInput(dateValue);
-    if (!/^\d{2}\.\d{2}\.\d{4}$/.test(normalized)) return false;
-
-    const [d, m, y] = normalized.split(".").map(Number);
-    if (y < 2000) return false;
-
-    const date = new Date(y, m - 1, d);
-
-    const isCalendarValid =
-      date.getFullYear() === y &&
-      date.getMonth() === m - 1 &&
-      date.getDate() === d;
-
-    if (!isCalendarValid) return false;
-
-    if (checkFuture) {
-      const now = new Date();
-      now.setHours(23, 59, 59, 999);
-      return date <= now;
-    }
-
-    return true;
+    day = formatToDB(dateValue);
+    if (!day || day < "2000-01-01") return false;
   }
-
-  return false;
+  return !checkFuture || day <= (today ?? getBusinessDate());
 };
 
 export const validateFilterDates = (filters, dateFields) => {

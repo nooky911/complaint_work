@@ -1,4 +1,10 @@
-import { SectionPageHeader } from "../components/shared/SectionPageHeader";
+import {
+  ACTION_LABELS,
+  FEEDBACK_LABELS,
+  REPAIR_FIELDS_LABELS,
+  SEARCH_LABELS,
+  SHARED_LABELS,
+} from "../constants/labels";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -6,15 +12,14 @@ import {
   ChevronRight,
   ChevronDown,
   Search,
+  Settings,
   Plus,
-  Trash2,
   X,
-  Pencil,
   Building2,
   CircleAlert,
   Copy,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { canManageEquipment } from "../utils/userSections";
 import { useAuth } from "../context/AuthContext";
 import api from "../api/api";
 import {
@@ -22,11 +27,18 @@ import {
   hasEquipmentNameSpaces,
 } from "../utils/validators";
 import { Tooltip } from "../utils/Tooltip";
+import { SectionHeaderIcon } from "../components/Components";
+import {
+  EquipmentCatalogDialog,
+  EquipmentCatalogError,
+} from "../components/equipment/EquipmentCatalogDialog";
 import { MultiSelectField } from "../components/inputs/index.jsx";
 import { SearchableSelect } from "../components/inputs/index.jsx";
 
-const button =
-  "inline-flex h-[38px] shrink-0 items-center justify-center gap-1.5 self-end whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-semibold leading-none text-indigo-700 transition-colors hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50";
+const buttonBase =
+  "inline-flex shrink-0 items-center justify-center gap-1.5 self-end whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-semibold leading-none text-indigo-700 transition-colors hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50";
+const button = `${buttonBase} h-[38px]`;
+const toolbarButton = `${buttonBase} h-9 shadow-sm`;
 const input =
   "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-black";
 const collator = new Intl.Collator("ru", { numeric: true });
@@ -34,20 +46,13 @@ const collator = new Intl.Collator("ru", { numeric: true });
 /** Общий редактор дерева оборудования с раздельными правами направлений */
 export default function EquipmentManagementPage({ direction = "loco" }) {
   const { user } = useAuth();
-  const navigate = useNavigate();
   const client = useQueryClient();
-  const allowed =
-    user?.role === "superadmin" ||
-    (user?.role === "editor" &&
-      user?.direction === direction &&
-      user?.can_manage_equipment);
+  const allowed = canManageEquipment(user, direction);
   const [search, setSearch] = useState("");
   const [opened, setOpened] = useState(new Set());
   const [selected, setSelected] = useState(null);
   const [draft, setDraft] = useState({ name: "", supplier_id: "" });
   const [dialog, setDialog] = useState(null);
-  const [newName, setNewName] = useState("");
-  const [referenceSearch, setReferenceSearch] = useState("");
   const [copyTarget, setCopyTarget] = useState(null);
   const [copyFrom, setCopyFrom] = useState(null);
   const [faultIds, setFaultIds] = useState([]);
@@ -130,8 +135,6 @@ export default function EquipmentManagementPage({ direction = "loco" }) {
   };
   const startDialog = (value) => {
     setDialog(value);
-    setNewName("");
-    setReferenceSearch("");
     setError(null);
   };
   const item = byId.get(selected);
@@ -161,7 +164,9 @@ export default function EquipmentManagementPage({ direction = "loco" }) {
             >
               <button
                 type="button"
-                aria-label={expanded ? "Свернуть" : "Раскрыть"}
+                aria-label={
+                  expanded ? ACTION_LABELS.collapse : ACTION_LABELS.expand
+                }
                 disabled={!children}
                 className="p-1.5 disabled:invisible"
                 onClick={() =>
@@ -212,26 +217,27 @@ export default function EquipmentManagementPage({ direction = "loco" }) {
   const references = referenceKind ? data[referenceKind] || [] : [];
   return (
     <div className="flex h-full flex-col bg-slate-50 text-slate-900">
-      <SectionPageHeader
-        title={`Управление оборудованием · ${direction === "train" ? "Электропоезда" : "Локомотивы"}`}
-        onBack={() => navigate(direction === "train" ? "/train" : "/dashboard")}
-      >
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-2">
+        <h1 className="mr-auto ml-6.25 flex items-center gap-2 text-xl font-bold text-slate-900">
+          <SectionHeaderIcon icon={Settings} />
+          Классификатор оборудования
+        </h1>
         <button
-          className={`${button} !text-xs !font-black tracking-wider uppercase`}
+          className={`${toolbarButton} text-xs! font-bold! tracking-wider uppercase`}
           onClick={() => startDialog({ kind: "suppliers" })}
         >
           <Building2 className="mr-2 inline" size={16} />
           Поставщики
         </button>
         <button
-          className={`${button} !border-red-200 !bg-red-50 !text-xs !font-black tracking-wider !text-red-700 uppercase hover:!bg-red-100`}
+          className={`${toolbarButton} border-red-200! bg-red-50! text-xs! font-bold! tracking-wider text-red-700! uppercase hover:bg-red-100!`}
           onClick={() => startDialog({ kind: "malfunctions" })}
         >
           <CircleAlert className="mr-2 inline" size={16} />
-          Неисправности
+          {SHARED_LABELS.defects}
         </button>
-      </SectionPageHeader>
-      <div className="grid min-h-0 flex-1 gap-4 overflow-auto p-5 lg:grid-cols-[minmax(280px,0.9fr)_minmax(0,1.6fr)]">
+      </div>
+      <div className="grid min-h-0 flex-1 gap-4 overflow-auto px-2 pt-2 pb-5 lg:grid-cols-[minmax(280px,0.9fr)_minmax(0,1.6fr)]">
         <aside className="flex min-h-0 flex-col rounded-xl border border-gray-200 bg-white p-3">
           <div className="relative">
             <Search
@@ -247,16 +253,16 @@ export default function EquipmentManagementPage({ direction = "loco" }) {
           </div>
           <div className="mt-3 flex-1 overflow-auto">
             {query.isPending ? (
-              "Загрузка…"
+              FEEDBACK_LABELS.loading
             ) : query.error ? (
               <button onClick={() => query.refetch()}>
-                Ошибка загрузки. Повторить
+                {FEEDBACK_LABELS.loadRetry}
               </button>
             ) : (
               renderTree()
             )}
             {visible?.size === 0 && (
-              <p className="p-3 text-sm">Ничего не найдено</p>
+              <p className="p-3 text-sm">{SEARCH_LABELS.empty}</p>
             )}
           </div>
           <button
@@ -310,7 +316,7 @@ export default function EquipmentManagementPage({ direction = "loco" }) {
                 </label>
                 <div>
                   <SearchableSelect
-                    label="Поставщик"
+                    label={REPAIR_FIELDS_LABELS.supplier}
                     placeholder="Найти поставщика…"
                     value={draft.supplier_id || null}
                     options={data.suppliers}
@@ -336,13 +342,13 @@ export default function EquipmentManagementPage({ direction = "loco" }) {
                 )}
                 <div className="mt-4 flex justify-end gap-2">
                   <button className={button} onClick={() => select(item)}>
-                    Отмена
+                    {ACTION_LABELS.cancel}
                   </button>
                   <button
                     disabled={
                       busy || !draft.name || hasEquipmentNameSpaces(draft.name)
                     }
-                    className={`${button} !bg-blue-600 !text-white hover:!bg-blue-700`}
+                    className={`${button} bg-blue-600! text-white! hover:bg-blue-700!`}
                     onClick={() =>
                       run(() =>
                         api.put(`${base}/equipment/${item.id}`, {
@@ -354,12 +360,12 @@ export default function EquipmentManagementPage({ direction = "loco" }) {
                       )
                     }
                   >
-                    {busy ? "Сохранение…" : "Сохранить"}
+                    {busy ? FEEDBACK_LABELS.saving : ACTION_LABELS.save}
                   </button>
                 </div>
               </div>
               <section className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <h3 className="mb-3 font-bold">Неисправности</h3>
+                <h3 className="mb-3 font-bold">{SHARED_LABELS.defects}</h3>
                 <div className="space-y-2">
                   {data.malfunctions
                     .filter((fault) => linked.has(fault.id))
@@ -445,7 +451,7 @@ export default function EquipmentManagementPage({ direction = "loco" }) {
               </section>
             </>
           )}
-          {!dialog && error && <ErrorMessage error={error} />}
+          {!dialog && error && <EquipmentCatalogError error={error} />}
           {notice && (
             <p role="status" className="mt-4 text-sm text-green-700">
               {notice}
@@ -454,7 +460,7 @@ export default function EquipmentManagementPage({ direction = "loco" }) {
         </main>
       </div>
       {copyTarget && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/40 p-5">
+        <div className="fixed inset-0 z-120 flex items-center justify-center bg-slate-900/40 p-5">
           <div className="w-full max-w-2xl rounded-xl border border-violet-100 bg-white p-5 shadow-xl">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="font-bold text-violet-900">
@@ -513,7 +519,7 @@ export default function EquipmentManagementPage({ direction = "loco" }) {
                   ))}
               </div>
             )}
-            {error && <ErrorMessage error={error} />}
+            {error && <EquipmentCatalogError error={error} />}
             <div className="mt-4 flex justify-end gap-2">
               <button
                 className={button}
@@ -523,10 +529,10 @@ export default function EquipmentManagementPage({ direction = "loco" }) {
                   setError(null);
                 }}
               >
-                Отмена
+                {ACTION_LABELS.cancel}
               </button>
               <button
-                className={`${button} !border-blue-600 !bg-blue-600 !text-white hover:!bg-blue-700`}
+                className={`${button} border-blue-600! bg-blue-600! text-white! hover:bg-blue-700!`}
                 disabled={!copyFrom || busy}
                 onClick={() =>
                   run(async () => {
@@ -546,212 +552,23 @@ export default function EquipmentManagementPage({ direction = "loco" }) {
         </div>
       )}
       {dialog && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/40 p-5">
-          <div className="max-h-[85vh] w-full max-w-2xl overflow-auto rounded-xl bg-white p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-lg font-bold">
-                {dialog.equipment
-                  ? "Добавить оборудование"
-                  : referenceKind === "suppliers"
-                    ? "Поставщики"
-                    : "Неисправности"}
-              </h2>
-              <button disabled={busy} onClick={() => setDialog(null)}>
-                <X />
-              </button>
-            </div>
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                run(async () => {
-                  if (dialog.equipment) {
-                    const response = await api.post(`${base}/equipment`, {
-                      name: newName,
-                      parent_id: dialog.parent,
-                    });
-                    setSelected(response.data.id);
-                    setDraft({ name: newName, supplier_id: "" });
-                    if (dialog.parent)
-                      setOpened(new Set([...opened, dialog.parent]));
-                    setDialog(null);
-                  } else {
-                    const response = await api.post(
-                      `${base}/${referenceKind}`,
-                      { name: newName },
-                    );
-                    if (dialog.attachTo) {
-                      await api.put(
-                        `${base}/equipment/${dialog.attachTo}/malfunctions/${response.data.id}`,
-                      );
-                      setDialog(null);
-                    }
-                  }
-                  setNewName("");
-                });
-              }}
-            >
-              <input
-                required
-                className={input}
-                placeholder="Название новой записи"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-              />
-              <button
-                className={`${button}`}
-                disabled={
-                  busy ||
-                  (!!dialog.equipment && hasEquipmentNameSpaces(newName))
-                }
-              >
-                Добавить
-              </button>
-            </form>
-            {dialog.equipment && hasEquipmentNameSpaces(newName) && (
-              <p role="alert" className="mt-2 text-sm text-red-600">
-                {EQUIPMENT_NAME_SPACE_ERROR}
-              </p>
-            )}
-            {!dialog.equipment && (
-              <>
-                <input
-                  className={`${input} mt-4`}
-                  placeholder="Поиск в справочнике"
-                  value={referenceSearch}
-                  onChange={(e) => setReferenceSearch(e.target.value)}
-                />
-                <div className="mt-3 space-y-2">
-                  {references
-                    .filter((ref) =>
-                      ref.name
-                        .toLowerCase()
-                        .includes(referenceSearch.toLowerCase()),
-                    )
-                    .map((ref) => (
-                      <ReferenceRow
-                        key={ref.id}
-                        item={ref}
-                        busy={busy}
-                        canDelete={user.role === "superadmin"}
-                        onSave={(name) =>
-                          run(() =>
-                            api.put(`${base}/${referenceKind}/${ref.id}`, {
-                              name,
-                            }),
-                          )
-                        }
-                        onDelete={() =>
-                          startDialog({ ...dialog, deleting: ref })
-                        }
-                      />
-                    ))}
-                </div>
-              </>
-            )}
-            {dialog.deleting && (
-              <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3">
-                <p>Удалить «{dialog.deleting.name}» из общего справочника?</p>
-                <div className="mt-2 flex gap-2">
-                  <button
-                    className={button}
-                    disabled={busy}
-                    onClick={() =>
-                      run(async () => {
-                        await api.delete(
-                          `${base}/${referenceKind}/${dialog.deleting.id}`,
-                        );
-                        setDialog({ ...dialog, deleting: null });
-                      })
-                    }
-                  >
-                    Да, удалить
-                  </button>
-                  <button
-                    className={button}
-                    onClick={() => setDialog({ ...dialog, deleting: null })}
-                  >
-                    Отмена
-                  </button>
-                </div>
-              </div>
-            )}
-            {error && <ErrorMessage error={error} />}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Редактирует имя справочной записи и предлагает подтверждение удаления */
-function ReferenceRow({ item, busy, canDelete, onSave, onDelete }) {
-  const [editing, setEditing] = useState(false),
-    [name, setName] = useState(item.name);
-  return (
-    <div className="flex items-center gap-2 rounded-lg border border-gray-200 p-2">
-      {editing ? (
-        <>
-          <input
-            className={input}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <button
-            className={button}
-            disabled={busy || !name.trim()}
-            onClick={() => onSave(name)}
-          >
-            Сохранить
-          </button>
-          <button onClick={() => setEditing(false)}>
-            <X size={16} />
-          </button>
-        </>
-      ) : (
-        <>
-          <span className="flex-1 text-sm">{item.name}</span>
-          <button
-            title="Переименовать"
-            onClick={() => {
-              setName(item.name);
-              setEditing(true);
-            }}
-          >
-            <Pencil size={16} />
-          </button>
-          {canDelete && (
-            <button
-              title="Удалить из справочника"
-              disabled={busy}
-              onClick={onDelete}
-            >
-              <Trash2 size={16} className="text-red-600" />
-            </button>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-/** Показывает причину отказа и различимые номера случаев двух направлений */
-function ErrorMessage({ error }) {
-  return (
-    <div
-      role="alert"
-      className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"
-    >
-      <p>{error.message}</p>
-      {error.cases?.length > 0 && (
-        <ul className="mt-2 max-h-48 overflow-auto">
-          {error.cases.map((item) => (
-            <li key={`${item.direction}-${item.number}`}>
-              {item.direction === "train" ? "Электропоезда" : "Локомотивы"} —
-              случай №{item.number}
-            </li>
-          ))}
-        </ul>
+        <EquipmentCatalogDialog
+          dialog={dialog}
+          setDialog={setDialog}
+          base={base}
+          references={references}
+          canDelete={user.role === "superadmin"}
+          busy={busy}
+          error={error}
+          run={run}
+          clearError={() => setError(null)}
+          onEquipmentCreated={(id, name, parent) => {
+            select({ id, name, supplier_id: null });
+            if (parent) setOpened((previous) => new Set([...previous, parent]));
+          }}
+          button={button}
+          input={input}
+        />
       )}
     </div>
   );

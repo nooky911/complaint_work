@@ -20,6 +20,13 @@ from myapp.schemas.catalogs import (
     MalfunctionAttachRequest,
 )
 from myapp.loco.services.equipment_service import EquipmentService
+from myapp.services.catalog_management_service import (
+    get_or_create_supplier,
+    update_supplier as rename_supplier,
+    delete_supplier as remove_supplier,
+    update_malfunction,
+    delete_malfunction as remove_malfunction,
+)
 from myapp.auth.dependencies import (
     require_viewer_or_higher,
     require_superadmin,
@@ -180,7 +187,7 @@ async def detach_malfunction_from_equipment(
     session: Annotated[AsyncSession, Depends(get_db)],
     _admin: Annotated[User, Depends(require_superadmin)],
 ):
-    """Удаляет связь между оборудованием и неисправностью."""
+    """Удаляет связь между оборудованием и неисправностью"""
 
     success = await EquipmentService.detach_malfunction(session, equipment_id, malf_id)
     if not success:
@@ -204,7 +211,7 @@ async def update_malfunction_text(
     """Меняет название неисправности"""
 
     try:
-        return await EquipmentService.update_malfunction(session, malf_id, data)
+        return await update_malfunction(session, malf_id, data)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
@@ -221,7 +228,7 @@ async def delete_malfunction(
 ):
     """Полное удаление неисправности (запрещено, если она есть в истории ремонтов)"""
     try:
-        success = await EquipmentService.delete_malfunction(session, malf_id)
+        success = await remove_malfunction(session, malf_id)
         if not success:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Неисправность не найдена"
@@ -249,7 +256,7 @@ async def create_supplier(
     """Создает нового поставщика в справочнике"""
 
     try:
-        supp, was_created = await EquipmentService.get_or_create_supplier(
+        supp, was_created = await get_or_create_supplier(
             session, data.supplier_name
         )
 
@@ -280,7 +287,7 @@ async def update_supplier(
     """Меняет название Поставщика"""
 
     try:
-        return await EquipmentService.update_supplier(session, supplier_id, data)
+        return await rename_supplier(session, supplier_id, data)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
@@ -297,7 +304,7 @@ async def delete_supplier(
 ):
     """Удаление Поставщика (запрещено, если к нему привязано оборудование)"""
     try:
-        success = await EquipmentService.delete_supplier(session, supplier_id)
+        success = await remove_supplier(session, supplier_id)
         if not success:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Поставщик не найден"

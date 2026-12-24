@@ -1,10 +1,11 @@
-import { createContext, useContext, useState, useCallback } from "react";
+import { useState, useCallback } from "react";
 import { ErrorToast } from "../components/Toast/ErrorToast";
 
-const ToastContext = createContext(null);
+import { ToastContext } from "../hooks/useToast";
 
 export const ToastProvider = ({ children }) => {
   const [toasts, setToasts] = useState([]);
+  const [toastOutlet, setToastOutlet] = useState(null);
 
   const addToast = useCallback((toast) => {
     const id = Date.now() + Math.random();
@@ -59,10 +60,11 @@ export const ToastProvider = ({ children }) => {
         showInfo,
         addToast,
         removeToast,
+        toastOutlet,
       }}
     >
       {children}
-      <div className="pointer-events-none fixed top-10 right-10 z-[100] flex flex-col gap-3">
+      <div className="pointer-events-none fixed top-10 right-10 z-100 flex flex-col gap-3">
         {toasts.map((toast) => (
           <div key={toast.id} className="pointer-events-auto">
             <ErrorToast
@@ -75,15 +77,8 @@ export const ToastProvider = ({ children }) => {
             />
           </div>
         ))}
+        <div ref={setToastOutlet} className="contents" />
       </div>
     </ToastContext.Provider>
   );
-};
-
-export const useToast = () => {
-  const context = useContext(ToastContext);
-  if (!context) {
-    throw new Error("useToast must be used within a ToastProvider");
-  }
-  return context;
 };

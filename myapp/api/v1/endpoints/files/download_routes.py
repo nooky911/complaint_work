@@ -3,6 +3,7 @@ from fastapi import (
     BackgroundTasks,
     Depends,
     Form,
+    HTTPException,
 )
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,7 +11,8 @@ from typing import Annotated
 
 from myapp.models.case_files import FileCategory
 from myapp.models.user import User
-from myapp.services.file_service import FileService
+from myapp.services.files.file_management_service import FileManagementService
+from myapp.services.storage_service import StoredFileSizeMismatch
 from myapp.database.base import get_db
 from myapp.auth.dependencies import (
     require_viewer_or_higher,
@@ -23,13 +25,12 @@ router = APIRouter(tags=["Скачивание файлов"])
 @router.get("/{file_id}/download", summary="Скачать файл")
 async def get_download_file(
     file_id: int,
-    background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
     _user: User = Depends(require_viewer_or_higher),
 ):
     """Скачать файл по его ID"""
     try:
-        file_path, case_file = await FileService.get_for_download(session, file_id)
+        file_path, case_file = await FileManagementService.get_for_download(session, file_id)
 
         return FileResponse(
             path=file_path,
@@ -37,6 +38,8 @@ async def get_download_file(
             media_type=case_file.mime_type,
         )
 
+    except StoredFileSizeMismatch as exc:
+        raise HTTPException(409, str(exc)) from exc
     except Exception as e:
         handle_file_not_found(e)
 
@@ -53,7 +56,7 @@ async def create_case_archive(
 ):
     """Создать архив с файлами указанной категории"""
     try:
-        archive_path = await FileService.create_archive(session, case_id, category)
+        archive_path = await FileManagementService.create_archive(session, case_id, category)
 
         background_tasks.add_task(delete_temp_file, archive_path)
         return FileResponse(

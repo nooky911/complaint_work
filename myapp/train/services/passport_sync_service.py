@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from sqlalchemy import func, select, text
 
-from myapp.services.omega_services.product_passport_equipment_service import (
+from myapp.services.passports.product_passport_equipment_service import (
     ProductPassportEquipmentService,
 )
 from myapp.train.services.equipment_service import equipment_details

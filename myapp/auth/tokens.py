@@ -38,3 +38,19 @@ def decode_token(token: str) -> dict | None:
         return None
     except jwt.PyJWTError:
         return None
+
+
+def case_avatar_claims(viewer, case_id: int, owner_id: int) -> dict:
+    """Связывает разрешение на фото с сеансом, случаем и ответственным"""
+    return {
+        "purpose": "case-owner-avatar",
+        "viewer_id": viewer.id,
+        "viewer_ver": viewer.auth_version,
+        "case_id": case_id,
+        "owner_id": owner_id,
+    }
+
+
+def case_avatar_grant(viewer, case_id: int, owner_id: int) -> str:
+    """Подписывает разрешение для уже доступной строки списка или карточки"""
+    return create_access_token(case_avatar_claims(viewer, case_id, owner_id))

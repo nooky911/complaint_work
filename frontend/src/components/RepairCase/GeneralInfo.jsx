@@ -1,3 +1,4 @@
+import { ColorBlock } from "../shared/ColorBlock";
 import { useState } from "react";
 import { Train } from "lucide-react";
 import {
@@ -14,7 +15,11 @@ import {
   EditableField,
   SearchableSelect,
 } from "../inputs/index.jsx";
-import { BLOCK_TITLES, REPAIR_FIELDS_LABELS } from "../../constants/labels";
+import {
+  BLOCK_TITLES,
+  FORM_HINT_LABELS,
+  REPAIR_FIELDS_LABELS,
+} from "../../constants/labels";
 import { useLocomotiveNumbers } from "../../hooks/api/useReferencesApi";
 import { useDebouncedValue } from "../../hooks/useDebounce";
 
@@ -73,16 +78,14 @@ export const GeneralInfo = ({
     });
   };
   return (
-    <div className="space-y-1">
-      <div className="relative mb-3 flex items-center gap-2 rounded-lg border border-blue-100 bg-gradient-to-r from-blue-50 to-white px-3 py-2 shadow-md">
-        <div className="absolute top-0 bottom-0 left-0 w-1 rounded-l-lg bg-[#6766cc]"></div>
-        <Train className="h-4 w-4 text-[#6766ca]" />
-        <h3 className="text-xs font-bold tracking-wider text-[#6169ac] uppercase">
-          {title}
-        </h3>
-      </div>
-
-      <div className="space-y-0.5 rounded-2xl border border-slate-200 bg-slate-200/50 p-3 shadow-sm">
+    <ColorBlock
+      joinedHeader
+      blockTitle={title}
+      blockIcon={<Train className="size-4" aria-hidden="true" />}
+      blockColor="blue"
+      contentClassName="border-slate-200 bg-slate-200/60 p-3"
+    >
+      <div className="space-y-0.5">
         {/* Ряд 1: Дата */}
         <div className="grid grid-cols-3 gap-4">
           {isEditing ? (
@@ -103,7 +106,6 @@ export const GeneralInfo = ({
               value={formatDate(repairCase.fault_date)}
             />
           )}
-          <div className="col-span-2" />
         </div>
 
         {/* Ряд 2: Модель, Номер, Секция */}
@@ -140,8 +142,8 @@ export const GeneralInfo = ({
                   }
                   placeholder={
                     currentData?.locomotive_model_id
-                      ? "Выберите номер или найдите его"
-                      : "Сначала выберите модель"
+                      ? FORM_HINT_LABELS.selectVehicleNumber
+                      : FORM_HINT_LABELS.selectModelFirst
                   }
                   isLoading={numbers.isFetching || searchPending}
                   loadError={numbers.isError}
@@ -210,7 +212,7 @@ export const GeneralInfo = ({
                 value={currentData?.mileage}
                 isEditing={true}
                 onChange={(value) => updateField("mileage", value)}
-                type="number"
+                type="integer"
                 className="col-span-1"
               />
               <SelectField
@@ -247,6 +249,6 @@ export const GeneralInfo = ({
           )}
         </div>
       </div>
-    </div>
+    </ColorBlock>
   );
 };

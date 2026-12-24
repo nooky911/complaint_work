@@ -1,3 +1,4 @@
+import { CaseSelectionTable } from "../common/CaseSelectionTable";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -6,7 +7,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Link, LoaderCircle, X } from "lucide-react";
+import { Link, LoaderCircle, X } from "lucide-react";
 
 import api from "../../api/api";
 import {
@@ -14,7 +15,8 @@ import {
   linkStockDocumentToCases,
 } from "../../api/omegaStock";
 import { useAuth } from "../../context/AuthContext";
-import { BLOCK_TITLES } from "../../constants/labels";
+import { refreshCaseQueries } from "../../hooks/api/useCaseEvents";
+import { ACTION_LABELS, BLOCK_TITLES, CASE_VIEW_LABELS, DOCUMENT_LABELS, REPAIR_FIELDS_LABELS, SHARED_LABELS } from "../../constants/labels";
 import { formatApiError, formatDate, formatToDB } from "../../utils/formatters";
 import { TtnBlocks } from "../RepairCase/TtnBlocks";
 import { StockColumnFilter } from "./StockColumnFilter";
@@ -23,12 +25,12 @@ import { StockDocumentFiles } from "./StockDocumentFiles";
 const PAGE_SIZE = 25;
 const COLUMNS = [
   { key: "display_number", title: "№" },
-  { key: "regional_center", title: "РЦ" },
-  { key: "locomotive", title: "Локомотив" },
-  { key: "equipment", title: "Оборудование" },
-  { key: "serial", title: "Зав. № (дата изг-ия)" },
-  { key: "supplier", title: "Поставщик" },
-  { key: "notification", title: "№ и дата ув-ия" },
+  { key: "regional_center", title: CASE_VIEW_LABELS.regionalCenterShort },
+  { key: "locomotive", title: CASE_VIEW_LABELS.locomotive },
+  { key: "equipment", title: SHARED_LABELS.equipment },
+  { key: "serial", title: CASE_VIEW_LABELS.serialNumberWithDate },
+  { key: "supplier", title: REPAIR_FIELDS_LABELS.supplier },
+  { key: "notification", title: DOCUMENT_LABELS.notificationNumberDate },
   { key: "act", title: "№ и дата РА / АВР" },
 ];
 const FIELDS = { inplant: "ttn_from_rc", outbound: "ttn_to_supplier" };
@@ -47,7 +49,7 @@ export function StockCaseLinkModal({
   const { user } = useAuth();
   const columns = COLUMNS.map((column) =>
     column.key === "locomotive" && direction === "train"
-      ? { ...column, title: "Электропоезд" }
+      ? { ...column, title: CASE_VIEW_LABELS.electricTrain }
       : column,
   );
   const queryClient = useQueryClient();
@@ -212,11 +214,7 @@ export function StockCaseLinkModal({
         checking: false,
       });
       setResult(response);
-      queryClient.invalidateQueries({
-        queryKey: [direction === "train" ? "train-cases" : "cases"],
-      });
-      queryClient.invalidateQueries({ queryKey: ["case"] });
-      queryClient.invalidateQueries({ queryKey: ["files"] });
+      void refreshCaseQueries(queryClient, direction);
       queryClient.invalidateQueries({
         queryKey: ["omega-stock", "link-cases"],
       });
@@ -233,7 +231,7 @@ export function StockCaseLinkModal({
     .join(" · ");
 
   return createPortal(
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-sm">
+    <div className="fixed inset-0 z-80 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-sm">
       <div
         ref={dialogRef}
         tabIndex={-1}
@@ -263,7 +261,7 @@ export function StockCaseLinkModal({
             }
           }
         }}
-        className={`flex max-h-[94vh] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl outline-none ${result ? "w-fit max-w-full" : "w-full max-w-[1500px]"}`}
+        className={`flex max-h-[94vh] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl outline-none ${result ? "w-fit max-w-full" : "w-full max-w-375"}`}
       >
         <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4">
           <h2
@@ -271,11 +269,11 @@ export function StockCaseLinkModal({
             className="flex items-center gap-2 text-lg font-bold text-slate-900"
           >
             <Link className="h-5 w-5 text-indigo-600" />
-            Связать со случаем
+            {ACTION_LABELS.linkCase}
           </h2>
           <button
             type="button"
-            aria-label="Закрыть"
+            aria-label={ACTION_LABELS.close}
             disabled={busy}
             onClick={onClose}
             className="rounded-lg p-2 hover:bg-slate-200 disabled:opacity-40"
@@ -323,125 +321,33 @@ export function StockCaseLinkModal({
                       }}
                       className="text-slate-700 hover:underline"
                     >
-                      Сбросить фильтры
+                      {ACTION_LABELS.resetFilters}
                     </button>
                   </div>
                 </div>
-                <div className="max-h-[40vh] overflow-auto border-y border-slate-200">
-                  <table className="w-full min-w-[1000px] text-center text-sm text-black">
-                    <thead className="sticky top-0 z-10 bg-slate-200">
-                      <tr>
-                        {columns.map((column) => (
-                          <th key={column.key} className="py-3 font-bold">
-                            <StockColumnFilter
-                              direction={direction}
-                              kind={kind}
-                              column={column}
-                              filters={filters}
-                              caseSelection
-                              onChange={(selection) =>
-                                changeFilter(column.key, selection)
-                              }
-                            >
-                              {column.title}
-                            </StockColumnFilter>
-                          </th>
-                        ))}
-                        <th className="px-4 py-3">Выбрать</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {isPending ? (
-                        <tr>
-                          <td
-                            colSpan={columns.length + 1}
-                            className="p-8 text-slate-600"
-                          >
-                            Загрузка случаев...
-                          </td>
-                        </tr>
-                      ) : isError ? (
-                        <tr>
-                          <td
-                            colSpan={columns.length + 1}
-                            className="p-8 text-red-700"
-                          >
-                            Не удалось загрузить случаи{" "}
-                            <button
-                              type="button"
-                              onClick={() => refetch()}
-                              className="underline"
-                            >
-                              Повторить
-                            </button>
-                          </td>
-                        </tr>
-                      ) : !data?.items.length ? (
-                        <tr>
-                          <td
-                            colSpan={columns.length + 1}
-                            className="p-8 text-slate-600"
-                          >
-                            Случаи не найдены
-                          </td>
-                        </tr>
-                      ) : (
-                        data.items.map((item) => (
-                          <tr
-                            key={item.id}
-                            className={
-                              selected.has(item.id)
-                                ? "bg-indigo-50"
-                                : "even:bg-slate-50"
-                            }
-                          >
-                            {columns.map((column) => (
-                              <td
-                                key={column.key}
-                                className="max-w-64 px-3 py-3 align-middle break-words"
-                              >
-                                {item[column.key] || "—"}
-                              </td>
-                            ))}
-                            <td className="px-4 py-3">
-                              <input
-                                type="checkbox"
-                                aria-label={`Выбрать случай №${item.display_number}`}
-                                checked={selected.has(item.id)}
-                                onChange={() => toggleCase(item.id)}
-                                className="h-5 w-5 cursor-pointer accent-indigo-600"
-                              />
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="flex items-center justify-end gap-3 px-5 py-2 text-sm text-slate-700">
-                  <span>Всего: {data?.total ?? "—"}</span>
-                  <button
-                    type="button"
-                    aria-label="Предыдущая страница"
-                    disabled={page === 1 || isPending}
-                    onClick={() => setPage(page - 1)}
-                    className="rounded p-2 hover:bg-slate-100 disabled:opacity-30"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  Страница {page}
-                  <button
-                    type="button"
-                    aria-label="Следующая страница"
-                    disabled={
-                      isPending || !data || page * PAGE_SIZE >= data.total
-                    }
-                    onClick={() => setPage(page + 1)}
-                    className="rounded p-2 hover:bg-slate-100 disabled:opacity-30"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </div>
+                <CaseSelectionTable
+                  {...{ columns, data, isPending, isError, refetch, page, setPage }}
+                  pageSize={PAGE_SIZE}
+                  isSelected={(id) => selected.has(id)}
+                  renderColumn={(column) => (
+                    <StockColumnFilter
+                      {...{ direction, kind, column, filters }}
+                      caseSelection
+                      onChange={(selection) => changeFilter(column.key, selection)}
+                    >
+                      {column.title}
+                    </StockColumnFilter>
+                  )}
+                  renderSelection={(item) => (
+                    <input
+                      type="checkbox"
+                      aria-label={`Выбрать случай №${item.display_number}`}
+                      checked={selected.has(item.id)}
+                      onChange={() => toggleCase(item.id)}
+                      className="h-5 w-5 cursor-pointer accent-indigo-600"
+                    />
+                  )}
+                />
                 {selected.size > 0 && (
                   <div className="space-y-4 border-t border-slate-200 px-5 py-4">
                     {kind === "receipts" && (
@@ -603,7 +509,7 @@ export function StockCaseLinkModal({
             onClick={onClose}
             className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 disabled:opacity-40"
           >
-            {result ? "Закрыть" : "Отмена"}
+            {result ? ACTION_LABELS.close : ACTION_LABELS.cancel}
           </button>
           {!result && (
             <button

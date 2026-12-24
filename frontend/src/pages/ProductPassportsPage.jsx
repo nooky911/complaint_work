@@ -1,12 +1,12 @@
-import { SectionPageHeader } from "../components/shared/SectionPageHeader";
+import { FEEDBACK_LABELS, PASSPORT_LABELS } from "../constants/labels";
 import { useEffect, useRef, useState } from "react";
 import { BookOpenText, RefreshCw, SearchX } from "lucide-react";
-import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api from "../api/api";
 import { useToast } from "../hooks/useToast";
 import { useAuth } from "../context/AuthContext";
 import { formatApiError } from "../utils/formatters";
+import { SectionHeaderIcon } from "../components/Components";
 
 import { SelectivePassportImportButton } from "../components/productPassports/SelectivePassportImport";
 import { PassportSearch } from "../components/productPassports/PassportSearch";
@@ -16,7 +16,7 @@ import {
   useProductPassportModels,
 } from "../hooks/api/index.jsx";
 
-const syncButtonClassName = "flex items-center gap-2 rounded-lg bg-[#0064fe] px-4 py-2 text-sm font-medium text-white transition-all hover:bg-blue-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50";
+const syncButtonClassName = "flex items-center gap-2 h-9 rounded-lg bg-[#245BC5] px-3 py-2 text-xs font-bold tracking-wider text-white uppercase transition-all hover:bg-[#1D4CA8] active:scale-95 disabled:cursor-not-allowed disabled:opacity-50";
 const syncKey = ["passport-sync-status"];
 const syncPath = "/product-passports/sync";
 
@@ -66,7 +66,7 @@ function PassportSyncButton() {
         className={syncButtonClassName}
       >
         <RefreshCw className={`h-4 w-4${running ? " animate-spin" : ""}`} aria-hidden="true" />
-        {running ? "Обновление…" : "Обновить"}
+        {running ? FEEDBACK_LABELS.updating : "Обновить"}
       </button>
       {start.isError ? (
         <p role="alert" className="text-right text-xs text-red-600">
@@ -82,7 +82,6 @@ function PassportSyncButton() {
 }
 
 export default function ProductPassportsPage({ direction = "loco" }) {
-  const navigate = useNavigate();
   const { user } = useAuth();
   const [selectedModelId, setSelectedModelId] = useState(null);
   const [selectedPassportId, setSelectedPassportId] = useState(null);
@@ -99,20 +98,13 @@ export default function ProductPassportsPage({ direction = "loco" }) {
 
   return (
     <div className="flex h-full flex-col">
-      <SectionPageHeader
-        title="Паспорта изделий"
-        onBack={() => navigate(direction === "train" ? "/train" : "/dashboard")}
-      />
-
-      <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-gray-50 p-6">
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-gray-50 px-6 pb-6">
         <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5">
           <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
             <div className="mb-5 flex flex-wrap items-start gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-                <BookOpenText className="h-5 w-5" />
-              </div>
+              <SectionHeaderIcon icon={BookOpenText} onWhite />
               <div>
-                <h2 className="text-base font-black text-slate-900">
+                <h2 className="text-base font-bold text-slate-900">
                   Поиск паспорта
                 </h2>
                 <p className="text-xs text-slate-500">
@@ -130,13 +122,13 @@ export default function ProductPassportsPage({ direction = "loco" }) {
             </div>
 
             {modelsLoading ? (
-              <div className="flex h-20 items-center justify-center gap-3 text-xs font-black tracking-wider text-slate-400 uppercase">
+              <div className="flex h-20 items-center justify-center gap-3 text-xs font-bold tracking-wider text-slate-400 uppercase">
                 <div className="h-5 w-5 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
                 Загрузка моделей...
               </div>
             ) : modelsError ? (
               <div className="rounded-lg bg-red-50 px-4 py-3 text-sm font-semibold text-red-600">
-                Не удалось загрузить модели
+                {PASSPORT_LABELS.modelsLoadError}
               </div>
             ) : (
               <PassportSearch
@@ -152,7 +144,7 @@ export default function ProductPassportsPage({ direction = "loco" }) {
           {passportLoading ? (
             <div className="flex min-h-64 flex-1 flex-col items-center justify-center gap-4 rounded-xl border border-gray-200 bg-white">
               <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-600 border-t-transparent" />
-              <span className="text-xs font-black tracking-widest text-slate-400 uppercase">
+              <span className="text-xs font-bold tracking-widest text-slate-400 uppercase">
                 Загрузка паспорта...
               </span>
             </div>

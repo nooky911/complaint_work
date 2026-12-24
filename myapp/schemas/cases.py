@@ -2,10 +2,10 @@ from datetime import date, datetime
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
-from myapp.services import CaseValidationError
 from .references import AuxiliaryItem, EquipmentItem
-from .warranty import WarrantyWorkResponse, WarrantyWorkUpdate
-from .waybill import WaybillDocResponse, WaybillDocUpdate
+from .warranty import WarrantyWorkResponse, WarrantyWorkBase
+from .waybill import WaybillDocResponse, WaybillDocBase
+from myapp.schemas.case_tasks import CaseNoteFields, CaseTaskCounts
 
 
 class PassportLinkInput(BaseModel):
@@ -81,43 +81,6 @@ class CaseBase(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    def validate_write(self) -> None:
-        """Проверяет общие правила записи без ограничений чтения старых данных"""
-        data = self.model_dump(exclude_unset=True)
-        for field in (
-            "component_manufacture_date_old", "element_manufacture_date_old",
-            "component_manufacture_date_new", "element_manufacture_date_new",
-        ):
-            value = data.get(field)
-            if value is not None and any(character.isalpha() for character in value):
-                raise CaseValidationError(field)
-        for item in self.manual_faulty_items or []:
-            if item.manufacture_date and any(
-                character.isalpha() for character in item.manufacture_date
-            ):
-                raise CaseValidationError("manual_faulty_items", "Проверьте дату изготовления")
-        for item in self.replacement_items or []:
-            value = item.manufacture_date_text
-            if value and any(character.isalpha() for character in value):
-                raise CaseValidationError("replacement_items")
-        if "fault_date" in data:
-            if self.fault_date is None or not 2000 <= self.fault_date.year or self.fault_date > date.today():
-                raise CaseValidationError("fault_date", "Укажите дату неисправности с 2000 года, не позже сегодняшней")
-        if self.mileage is not None and self.mileage < 0:
-            raise CaseValidationError("mileage", "Пробег не может быть отрицательным")
-        for field in ("component_quantity", "element_quantity", "new_component_quantity", "new_element_quantity"):
-            value = getattr(self, field)
-            if value is not None and value < 1:
-                raise CaseValidationError(field, "Количество выбранного оборудования должно быть не меньше 1")
-        if "component_quantity" in data and self.component_quantity is None:
-            raise CaseValidationError("component_quantity", "Укажите количество выбранного оборудования")
-        warranty = getattr(self, "warranty_work", None)
-        if warranty is not None:
-            warranty.validate_dates(self.fault_date)
-        waybill = getattr(self, "waybill_doc", None)
-        if waybill is not None:
-            waybill.validate_dates()
-
 
 class CaseCreate(CaseBase):
     """Схема создание случая"""
@@ -135,16 +98,16 @@ class CaseCreate(CaseBase):
 
     user_id: int | None = None
 
-    warranty_work: WarrantyWorkUpdate | None = None
-    waybill_doc: WaybillDocUpdate | None = None
+    warranty_work: WarrantyWorkBase | None = None
+    waybill_doc: WaybillDocBase | None = None
 
 
-class CaseUpdate(CaseBase):
+class CaseUpdate(CaseNoteFields, CaseBase):
     """Схема для обновления случая"""
 
     user_id: int | None = None
-    warranty_work: WarrantyWorkUpdate | None = None
-    waybill_doc: WaybillDocUpdate | None = None
+    warranty_work: WarrantyWorkBase | None = None
+    waybill_doc: WaybillDocBase | None = None
 
 
 class UserPreview(BaseModel):
@@ -163,6 +126,12 @@ class CaseOutputData(CaseBase):
     revision: int = 1
     created_by_id: int | None = None
     created_by_name: str | None = None
+    edit_team_id: int | None = None
+    display_editor_id: int | None = None
+    display_editor_name: str | None = None
+    last_edited_by_id: int | None = None
+    last_edited_by_name: str | None = None
+    last_edited_at: datetime | None = None
 
     id: int
     locomotive_identity_locked: bool = False
@@ -191,6 +160,7 @@ class CaseCommonRelations(CaseOutputData):
     supplier: AuxiliaryItem | None = None
     repair_type: AuxiliaryItem | None = None
     creator_full_name: str | None = None
+    owner_avatar_grant: str | None = None
 
     status: str | None = None
 
@@ -201,7 +171,8 @@ class CaseCommonRelations(CaseOutputData):
 class CaseList(CaseCommonRelations):
     """Схема для списка случаев (превью)"""
 
-    pass
+    task_counts: CaseTaskCounts | None = None
+    on_control: bool = False
 
 
 class PaginatedCaseListResponse(BaseModel):

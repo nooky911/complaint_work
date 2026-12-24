@@ -1,5 +1,6 @@
+import { ColorBlock } from "../shared/ColorBlock";
 import { replacementSerialLabel } from "../../utils/formatters";
-import { PassportInstanceSummary } from "../../loco/equipment/components/PassportEquipmentFields.jsx";
+import { PassportInstanceSummary } from "../equipment/PassportCaseEquipment";
 import { Settings } from "lucide-react";
 import {
   formatSerialNumber,
@@ -7,7 +8,7 @@ import {
   formatEquipmentName,
 } from "../../utils/formatters";
 import { DataField } from "../inputs/DataField.jsx";
-import { RepairExecutionEditor } from "../EditableFields";
+import { RepairExecutionEditor } from "./RepairExecutionEditor";
 import { BLOCK_TITLES, REPAIR_FIELDS_LABELS } from "../../constants/labels";
 import { Tooltip } from "../../utils/Tooltip";
 
@@ -17,11 +18,10 @@ export const RepairExecutionBlock = ({
   updateField,
   references,
   allEquipment = [],
-  faultyHierarchy,
-  blockType,
   showError,
   validation,
   equipmentAdapter,
+  editor,
 }) => {
   const repairTypeId = Number(
     currentData.repair_type?.id || currentData.repair_type_id,
@@ -40,46 +40,30 @@ export const RepairExecutionBlock = ({
   };
 
   return (
-    <div className="space-y-1">
-      <div className="relative mb-3 flex items-center gap-2 rounded-lg border border-emerald-100 bg-gradient-to-r from-emerald-50 to-white px-3 py-2 shadow-md">
-        <div
-          className={`absolute top-0 bottom-0 left-0 w-1 rounded-l-lg ${
-            isEditing ? "bg-emerald-600" : "bg-emerald-600"
-          }`}
-        ></div>
-
-        <Settings
-          className={`h-4 w-4 ${isEditing ? "text-emerald-500" : "text-emerald-500"}`}
-        />
-        <h3
-          className={`text-xs font-bold tracking-wider uppercase ${
-            isEditing ? "text-emerald-700" : "text-emerald-700"
-          }`}
-        >
-          {BLOCK_TITLES.repair_block}
-        </h3>
-      </div>
-
+    <ColorBlock
+      joinedHeader
+      blockTitle={BLOCK_TITLES.repair_block}
+      blockIcon={<Settings className="size-4" aria-hidden="true" />}
+      blockColor="green"
+    >
       {isEditing ? (
-        <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-200/50 p-3 shadow-sm">
-          <RepairExecutionEditor
-            equipmentAdapter={equipmentAdapter}
-            isEditing={isEditing}
-            currentData={currentData}
-            updateField={updateField}
-            references={references}
-            allEquipment={allEquipment}
-            faultyHierarchy={faultyHierarchy}
-            blockType={blockType}
-            showError={showError}
-            validation={validation}
-          />
+        <div className="space-y-4">
+          {editor || (
+            <RepairExecutionEditor
+              equipmentAdapter={equipmentAdapter}
+              currentData={currentData}
+              updateField={updateField}
+              references={references}
+              showError={showError}
+              validation={validation}
+            />
+          )}
         </div>
       ) : (
-        <div className="space-y-3 rounded-2xl border border-slate-100 bg-slate-200/50 p-3 shadow-sm">
+        <div className="space-y-3">
           <PassportInstanceSummary
             items={currentData.replacement_items || []}
-            groupLabel={currentData.direction === "train" ? "Вагон" : "Секция"}
+            groupLabel={currentData.direction === "train" ? REPAIR_FIELDS_LABELS.wagon : REPAIR_FIELDS_LABELS.section}
             installed
             equipmentReplacement={repairTypeId === 1}
           />
@@ -203,6 +187,6 @@ export const RepairExecutionBlock = ({
           )}
         </div>
       )}
-    </div>
+    </ColorBlock>
   );
 };

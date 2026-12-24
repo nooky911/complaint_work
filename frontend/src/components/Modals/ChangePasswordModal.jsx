@@ -1,3 +1,4 @@
+import { ACTION_LABELS } from "../../constants/labels";
 import { useState } from "react";
 import { X, Eye, EyeOff } from "lucide-react";
 import api from "../../api/api";
@@ -125,13 +126,13 @@ export default function ChangePasswordModal({ isOpen, onClose }) {
               onClick={handleClose}
               className="flex-1 rounded-lg border border-gray-300 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"
             >
-              Отмена
+              {ACTION_LABELS.cancel}
             </button>
             <button
               type="submit"
               className="flex-1 rounded-lg bg-blue-600 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-blue-700"
             >
-              Сохранить
+              {ACTION_LABELS.save}
             </button>
           </div>
         </form>

@@ -3,7 +3,8 @@ from sqlalchemy import select
 
 from myapp.models.waybill_docs import WaybillDoc
 from myapp.models.repair_case_equipment import RepairCaseEquipment
-from myapp.schemas.waybill import WaybillDocUpdate
+from myapp.schemas.waybill import WaybillDocBase
+from myapp.validators.case_write import validate_waybill_dates
 from myapp.database.transactional import transactional
 from myapp.database.query_builders.query_case_builders import load_waybill_relations
 
@@ -29,11 +30,11 @@ class WaybillService:
     @staticmethod
     @transactional
     async def update_waybill_doc(
-        session: AsyncSession, case_id: int, waybill_data: WaybillDocUpdate
+        session: AsyncSession, case_id: int, waybill_data: WaybillDocBase
     ) -> WaybillDoc | None:
         """Редактирование данных ТТН"""
 
-        waybill_data.validate_dates()
+        validate_waybill_dates(waybill_data)
         waybill_doc = await WaybillService._get_waybill_doc_with_relations(
             case_id, session
         )

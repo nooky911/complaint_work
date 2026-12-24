@@ -1,3 +1,4 @@
+import { NAVIGATION_LABELS } from "../../constants/labels";
 import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
@@ -14,7 +15,7 @@ export function CasePagination({ currentPage, totalPages, onPageChange }) {
           onPageChange((p) => Math.max(1, p - 1));
         }}
         disabled={currentPage === 1}
-        aria-label="Предыдущая страница"
+        aria-label={NAVIGATION_LABELS.previousPage}
         className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-200/60 disabled:opacity-30 disabled:hover:bg-transparent"
       >
         <ChevronLeft className="h-5 w-5" />
@@ -27,17 +28,17 @@ export function CasePagination({ currentPage, totalPages, onPageChange }) {
             e.stopPropagation();
             onPageChange(1);
           }}
-          className={`h-8 min-w-[2rem] rounded-lg px-2 text-xs font-black transition-colors ${
+          className={`h-8 min-w-8 rounded-lg px-2 text-xs font-bold transition-colors ${
             currentPage === 1
               ? "bg-indigo-600 text-white shadow-md"
-              : "text-slate-600 hover:bg-slate-200/60"
+              : "text-slate-900 hover:bg-slate-200/60"
           }`}
         >
           1
         </button>
 
         {currentPage > 3 && (
-          <span className="flex h-8 w-6 items-center justify-center text-xs tracking-widest text-slate-400">
+          <span className="flex h-8 w-6 items-center justify-center text-xs font-bold tracking-widest text-slate-900">
             ...
           </span>
         )}
@@ -56,10 +57,10 @@ export function CasePagination({ currentPage, totalPages, onPageChange }) {
                   e.stopPropagation();
                   onPageChange(p);
                 }}
-                className={`h-8 min-w-[2rem] rounded-lg px-2 text-xs font-black transition-colors ${
+                className={`h-8 min-w-8 rounded-lg px-2 text-xs font-bold transition-colors ${
                   currentPage === p
                     ? "bg-indigo-600 text-white shadow-md"
-                    : "text-slate-600 hover:bg-slate-200/60"
+                    : "text-slate-900 hover:bg-slate-200/60"
                 }`}
               >
                 {p}
@@ -73,12 +74,15 @@ export function CasePagination({ currentPage, totalPages, onPageChange }) {
         {currentPage < totalPages - 2 &&
           (isEditingPage ? (
             <input
-              type="number"
+              type="text"
+              inputMode="numeric"
               autoFocus
               placeholder="№"
               className="h-8 w-12 rounded-lg border-2 border-indigo-400 bg-white px-1 text-center text-sm font-bold text-slate-900 shadow-sm outline-none focus:ring-0"
               value={pageInput}
-              onChange={(e) => setPageInput(e.target.value)}
+              onChange={(e) => {
+                if (/^\d*$/.test(e.target.value)) setPageInput(e.target.value);
+              }}
               onBlur={() => setIsEditingPage(false)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -96,7 +100,7 @@ export function CasePagination({ currentPage, totalPages, onPageChange }) {
                 setPageInput("");
                 setIsEditingPage(true);
               }}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-xs font-black tracking-widest text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-indigo-600"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-xs font-bold tracking-widest text-slate-900 transition-colors hover:bg-slate-200/60 hover:text-indigo-600"
               title="Ввести номер страницы..."
             >
               ...
@@ -109,10 +113,10 @@ export function CasePagination({ currentPage, totalPages, onPageChange }) {
               e.stopPropagation();
               onPageChange(totalPages);
             }}
-            className={`h-8 min-w-[2rem] rounded-lg px-2 text-xs font-black transition-colors ${
+            className={`h-8 min-w-8 rounded-lg px-2 text-xs font-bold transition-colors ${
               currentPage === totalPages
                 ? "bg-indigo-600 text-white shadow-md"
-                : "text-slate-600 hover:bg-slate-200/60"
+                : "text-slate-900 hover:bg-slate-200/60"
             }`}
           >
             {totalPages}
@@ -127,7 +131,7 @@ export function CasePagination({ currentPage, totalPages, onPageChange }) {
           onPageChange((p) => Math.min(totalPages, p + 1));
         }}
         disabled={currentPage === totalPages}
-        aria-label="Следующая страница"
+        aria-label={NAVIGATION_LABELS.nextPage}
         className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-200/60 disabled:opacity-30 disabled:hover:bg-transparent"
       >
         <ChevronRight className="h-5 w-5" />

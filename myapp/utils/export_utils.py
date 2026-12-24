@@ -45,7 +45,7 @@ def format_serial_and_date(
 def format_doc_number_and_date(doc_number: str | None, doc_date: date | None) -> str:
     """
     Форматирует документ в строку вида: '№123 от 01.01.2024'.
-    Если чего-то не хватает, выводит только то, что есть.
+    Если чего-то не хватает, выводит только то, что есть
     """
     if not doc_number and not doc_date:
         return ""

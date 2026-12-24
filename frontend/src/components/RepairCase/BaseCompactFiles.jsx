@@ -1,13 +1,22 @@
-import { useRef, useState, useEffect } from "react";
-import { createPortal } from "react-dom";
-import { Plus, X, UploadCloud, Download, Link as LinkIcon } from "lucide-react";
+import { AnimatedCollapse } from "../common/AnimatedCollapse";
+import { ACTION_LABELS } from "../../constants/labels";
+import { useRef, useState } from "react";
+import { FileSourceModal } from "./FileSourceModal";
+import { Plus, X, UploadCloud, Download } from "lucide-react";
+import { useAuth } from "../../context/AuthContext";
 import { useUnifiedFileManagement } from "../../hooks/useUnifiedFileManagement";
 import { getFileIcon } from "../../utils/fileUtils.jsx";
 import { DeleteConfirmDialog } from "../common/DeleteConfirmDialog";
 import { FileValidationToast } from "../Toast/FileValidationToast";
 import { LinkFileModal } from "../common/LinkFileModal";
 
-export const BaseCompactFiles = ({
+export function BaseCompactFiles(props) {
+  const { user } = useAuth();
+  if (props.category === "warranty" && user?.restricted_access) return null;
+  return <CompactFiles {...props} />;
+}
+
+const CompactFiles = ({
   caseId,
   isEditing,
   relatedField,
@@ -18,7 +27,6 @@ export const BaseCompactFiles = ({
     category: category,
     relatedField,
     onFilesUploaded,
-    useReactQuery: !!caseId,
   });
 
   const displayFiles = fileApi.files || [];
@@ -26,22 +34,21 @@ export const BaseCompactFiles = ({
   const [isDragActive, setIsDragActive] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [fileToDelete, setFileToDelete] = useState(null);
-  const [showFileToast, setShowFileToast] = useState(false);
+  const [dismissedFileErrors, setDismissedFileErrors] = useState(null);
   const [showLinkModal, setShowLinkModal] = useState(false);
   const [showChoiceModal, setShowChoiceModal] = useState(false);
 
-  useEffect(() => {
-    setShowFileToast(fileApi.fileErrors?.length > 0);
-  }, [fileApi.fileErrors]);
+  const showFileToast = !!fileApi.fileErrors?.length && fileApi.fileErrors !== dismissedFileErrors;
 
   const requestDeleteFile = (file) => {
+    fileApi.resetDelete();
     setFileToDelete(file);
     setShowDeleteConfirm(true);
   };
 
-  const confirmDeleteFile = () => {
+  const confirmDeleteFile = async () => {
     if (!fileToDelete?.id) return;
-    fileApi.deleteFile(fileToDelete.id);
+    if (!(await fileApi.deleteFile(fileToDelete.id))) return;
     setShowDeleteConfirm(false);
     setFileToDelete(null);
   };
@@ -49,14 +56,7 @@ export const BaseCompactFiles = ({
   const handleFilesChange = (e) => {
     if (!e.target.files || e.target.files.length === 0) return;
     fileApi.uploadFiles(e.target.files);
-  };
-
-  const handleLinkFile = async (existingFileId) => {
-    try {
-      await fileApi.linkFileAsync(existingFileId);
-    } catch (error) {
-      console.error("Ошибка привязки файла:", error);
-    }
+    e.target.value = "";
   };
 
   const handleDragIn = (e) => {
@@ -94,8 +94,6 @@ export const BaseCompactFiles = ({
     }
   };
 
-  if (!isEditing && displayFiles.length === 0) return null;
-
   return (
     <>
       <input
@@ -106,8 +104,9 @@ export const BaseCompactFiles = ({
         multiple
       />
 
-      <div className="mt-2">
-        {displayFiles.length === 0 ? (
+      {displayFiles.length === 0 ? (
+        <AnimatedCollapse open={isEditing}>
+          <div className="pt-2">
           <div
             onClick={handleAddClick}
             onDragEnter={handleDragIn}
@@ -125,8 +124,10 @@ export const BaseCompactFiles = ({
               Перетащите файлы сюда или кликните
             </span>
           </div>
-        ) : (
-          <div className="flex flex-col gap-1.5">
+          </div>
+        </AnimatedCollapse>
+      ) : (
+          <div className="mt-2 flex flex-col gap-1.5">
             {displayFiles.map((file) => (
               <div
                 key={file.id}
@@ -162,7 +163,7 @@ export const BaseCompactFiles = ({
                       fileApi.downloadFile(file.id, file.original_name)
                     }
                     className="p-1 text-slate-400 transition-colors hover:text-indigo-600"
-                    title="Скачать файл"
+                    title={ACTION_LABELS.downloadFile}
                   >
                     <Download className="h-4 w-4" />
                   </button>
@@ -171,7 +172,7 @@ export const BaseCompactFiles = ({
                     <button
                       onClick={() => requestDeleteFile(file)}
                       className="rounded p-1 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
-                      title="Удалить"
+                      title={ACTION_LABELS.delete}
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -179,24 +180,24 @@ export const BaseCompactFiles = ({
                 </div>
               </div>
             ))}
-            {isEditing && (
+            <AnimatedCollapse open={isEditing}>
               <div className="mt-1 flex items-center justify-between px-1">
                 <button
                   onClick={handleAddClick}
                   className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-indigo-600 uppercase antialiased transition-colors hover:text-indigo-800"
                 >
-                  <Plus className="h-3.5 w-3.5" /> Добавить еще
+                  <Plus className="h-3.5 w-3.5" /> {ACTION_LABELS.addMore}
                 </button>
               </div>
-            )}
+            </AnimatedCollapse>
           </div>
-        )}
-      </div>
+      )}
 
       <DeleteConfirmDialog
         show={showDeleteConfirm}
         fileName={fileToDelete?.original_name || fileToDelete?.name}
         isDeleting={fileApi.isDeleting}
+        message={fileApi.deleteError}
         onCancel={() => {
           setShowDeleteConfirm(false);
           setFileToDelete(null);
@@ -206,9 +207,7 @@ export const BaseCompactFiles = ({
 
       <FileValidationToast
         show={showFileToast}
-        onClose={() => {
-          setShowFileToast(false);
-        }}
+        onClose={() => setDismissedFileErrors(fileApi.fileErrors)}
         errors={fileApi.fileErrors || []}
       />
 
@@ -216,78 +215,20 @@ export const BaseCompactFiles = ({
       <LinkFileModal
         isOpen={showLinkModal}
         onClose={() => setShowLinkModal(false)}
-        onSelect={handleLinkFile}
+        onSelect={fileApi.linkFileAsync}
+        currentCaseId={caseId}
         category={category}
         relatedField={relatedField}
         currentFiles={displayFiles}
       />
 
-      {showChoiceModal &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
-            onClick={() => setShowChoiceModal(false)}
-          >
-            <div
-              className="animate-in zoom-in-95 w-full max-w-sm rounded-xl bg-white p-6 shadow-2xl duration-200"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="mb-4 flex items-center justify-between">
-                <h3 className="text-sm font-black tracking-wider text-slate-800 uppercase">
-                  Добавление документа
-                </h3>
-                <button
-                  onClick={() => setShowChoiceModal(false)}
-                  className="rounded-full p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-
-              <div className="flex flex-col gap-3">
-                <button
-                  onClick={() => {
-                    setShowChoiceModal(false);
-                    fileInputRef.current.click();
-                  }}
-                  className="flex items-center gap-3 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 text-left font-semibold text-indigo-700 transition-all hover:bg-indigo-100"
-                >
-                  <UploadCloud className="h-5 w-5 text-indigo-600" />
-                  <div className="flex flex-col">
-                    <span className="text-sm">Загрузить с компьютера</span>
-                    <span className="text-[11px] font-normal text-slate-500">
-                      Выбрать локальный файл
-                    </span>
-                  </div>
-                </button>
-
-                <button
-                  onClick={() => {
-                    setShowChoiceModal(false);
-                    setShowLinkModal(true);
-                  }}
-                  className="flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 text-left font-semibold text-emerald-700 transition-all hover:bg-emerald-100"
-                >
-                  <LinkIcon className="h-5 w-5 text-emerald-600" />
-                  <div className="flex flex-col">
-                    <span className="text-sm">Выбрать из загруженных</span>
-                    <span className="text-[11px] font-normal text-slate-500">
-                      Привязать файл из базы данных
-                    </span>
-                  </div>
-                </button>
-
-                <button
-                  onClick={() => setShowChoiceModal(false)}
-                  className="mt-2 rounded-lg border border-gray-300 bg-white py-2 text-center text-sm font-bold text-gray-700 transition-colors hover:bg-gray-50"
-                >
-                  Отмена
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+      {showChoiceModal && (
+        <FileSourceModal
+          fileInputRef={fileInputRef}
+          onClose={() => setShowChoiceModal(false)}
+          onImport={() => setShowLinkModal(true)}
+        />
+      )}
     </>
   );
 };

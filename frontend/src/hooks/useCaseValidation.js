@@ -1,5 +1,7 @@
 import { useMemo } from "react";
+import { useBusinessDate } from "./useBusinessDate";
 import { DATE_MASK } from "../utils/formatters";
+import { getEquipmentPath } from "../utils/equipmentHierarchy";
 
 import {
   isValidDate,
@@ -7,33 +9,6 @@ import {
   MANUFACTURE_DATE_FIELDS,
   isValidManufactureDate,
 } from "../utils/validators";
-
-/** Определяет глубину оборудования в классификаторе */
-const getDepth = (id, equipmentMap) => {
-  if (!id || !equipmentMap) return -1;
-
-  const targetId = Number(id);
-  let current = equipmentMap.get(targetId);
-
-  if (!current) return -1;
-
-  let calculatedDepth = 0;
-  let temp = current;
-  let safetyCounter = 0;
-
-  while (temp.parent_id && safetyCounter < 10) {
-    const pId = Number(temp.parent_id);
-    const parent = equipmentMap.get(pId);
-
-    if (!parent) break;
-
-    temp = parent;
-    calculatedDepth++;
-    safetyCounter++;
-  }
-
-  return calculatedDepth;
-};
 
 /** Проверяет заполнение полей случая и выбранных паспортных экземпляров */
 export const useCaseValidation = (
@@ -43,9 +18,15 @@ export const useCaseValidation = (
   locomotiveSelection,
   direction = "loco",
 ) => {
+  const today = useBusinessDate();
   const equipmentMap = useMemo(() => {
     if (!allEquipment || allEquipment.length === 0) return null;
-    return new Map(allEquipment.map((item) => [Number(item.id), item]));
+    return new Map(
+      allEquipment.map((item) => [
+        Number(item.id),
+        { ...item, parent_id: item.parent_id ? Number(item.parent_id) : null },
+      ]),
+    );
   }, [allEquipment]);
 
   return useMemo(() => {
@@ -57,8 +38,9 @@ export const useCaseValidation = (
     const rId = Number(d?.repair_type_id || d?.repair_type?.id);
 
     // Даты
+    const validPastOrToday = (value) => isValidDate(value, true, today);
     const isFaultDateMissing = !d?.fault_date || d.fault_date === DATE_MASK;
-    const isFaultDateInvalid = d?.fault_date && !isValidDate(d?.fault_date);
+    const isFaultDateInvalid = d?.fault_date && !validPastOrToday(d.fault_date);
     const otherDates = [
       w?.notification_date,
       w?.re_notification_date,
@@ -66,7 +48,7 @@ export const useCaseValidation = (
       w?.claim_act_date,
       w?.work_completion_act_date,
     ].filter(Boolean);
-    const areOtherDatesInvalid = otherDates.some((date) => !isValidDate(date));
+    const areOtherDatesInvalid = otherDates.some((date) => !validPastOrToday(date));
     const areManufactureDatesInvalid = MANUFACTURE_DATE_FIELDS.some(
       (field) => !isValidManufactureDate(d?.[field]),
     );
@@ -74,8 +56,8 @@ export const useCaseValidation = (
     // Проверка, что даты рекламационной работы не раньше fault_date
     const areOtherDatesEarlierThanFault = otherDates.some(
       (date) =>
-        isValidDate(date) &&
-        isValidDate(d?.fault_date) &&
+        validPastOrToday(date) &&
+        validPastOrToday(d?.fault_date) &&
         !isDateNotEarlierThan(date, d?.fault_date),
     );
 
@@ -165,7 +147,11 @@ export const useCaseValidation = (
       : d?.new_component_equipment_id;
     const newElemId = train ? t.new_element_id : d?.new_element_equipment_id;
 
-    const depth = equipmentMap ? getDepth(newCompId, equipmentMap) : 99;
+    const depth = equipmentMap
+      ? newCompId
+        ? Math.min(10, getEquipmentPath(newCompId, equipmentMap).length - 1)
+        : -1
+      : 99;
 
     // Валидация нового оборудования по глубине
     let isNewComponentMissing = false;
@@ -176,6 +162,7 @@ export const useCaseValidation = (
     }
 
     const linkedReplacement =
+      !train &&
       [1, 2, 3].includes(rId) &&
       d?.passport_links?.some((x) =>
         rId === 3 ? x.role === "element" : x.role === "component" || rId === 1,
@@ -183,6 +170,7 @@ export const useCaseValidation = (
     if (linkedReplacement) isNewComponentMissing = false;
     const isNewElementMissing = rId === 3 && !newElemId && !linkedReplacement;
     const isPassportInvalid =
+      !train &&
       !!d?.passport_id &&
       (d?._passport_status === "loading" ||
         d?._passport_status === "error" ||
@@ -219,13 +207,9 @@ export const useCaseValidation = (
       isRepairTypeBlocked,
       isNewComponentMissing,
       isNewElementMissing,
-      blockType: { isType1Blocked, isType2Blocked, isType3Blocked },
     };
 
-    const hasErrors = Object.entries(errors).some(([key, value]) => {
-      if (key === "blockType") return false;
-      return value === true;
-    });
+    const hasErrors = Object.values(errors).some((value) => value === true);
 
     return {
       ...errors,
@@ -233,5 +217,5 @@ export const useCaseValidation = (
       hasErrors,
       isSaveDisabled: hasErrors,
     };
-  }, [formData, hierarchy, equipmentMap, locomotiveSelection, direction]);
+  }, [formData, hierarchy, equipmentMap, locomotiveSelection, direction, today]);
 };

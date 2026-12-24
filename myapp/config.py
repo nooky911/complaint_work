@@ -1,5 +1,6 @@
 from pydantic import model_validator, SecretStr, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
 
 
 class Settings(BaseSettings):
@@ -16,7 +17,7 @@ class Settings(BaseSettings):
 
     PARTNER_ACCESS_NAMES: str = ""
 
-    FILE_STORAGE_PATH: str = "/app/storage"
+    FILE_STORAGE_PATH: str = "./storage"
 
     CORS_ORIGINS: str = "http://localhost:5173,http://91.184.246.250:3333"
 
@@ -82,9 +83,16 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    def get_db_url(self, use_async: bool = True) -> str:
+    def get_db_url(self, use_async: bool = True) -> URL:
         driver = "asyncpg" if use_async else "psycopg2"
-        return f"postgresql+{driver}://{self.DB_USER}:{self.DB_PASSWORD}@{self.DB_HOST}:{self.DB_PORT}/{self.DB_NAME}"
+        return URL.create(
+            f"postgresql+{driver}",
+            username=self.DB_USER,
+            password=self.DB_PASSWORD,
+            host=self.DB_HOST,
+            port=self.DB_PORT,
+            database=self.DB_NAME,
+        )
 
     @property
     def oracle_dsn(self) -> str:

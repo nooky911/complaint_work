@@ -9,12 +9,16 @@ export const DatePickerField = ({
   isDisabled = false,
   className = "",
   error,
+  showError = false,
   allowFuture = false,
+  minDate,
 }) => {
   const {
+    today,
     inputRef,
     setCursorPos,
     handleKeyDown,
+    handlePaste,
     handleTextChange,
     displayValue,
     hasError: dateError,
@@ -22,8 +26,7 @@ export const DatePickerField = ({
 
   if (!isEditing) return null;
 
-  const today = new Date().toISOString().split("T")[0];
-  const hasError = dateError || error;
+  const hasError = error || (showError && dateError);
 
   const handleClick = (e) => {
     const input = e.target;
@@ -49,11 +52,6 @@ export const DatePickerField = ({
           >
             {label}
           </label>
-          {hasError && (
-            <span className="mb-1 text-xs font-bold tracking-tight text-red-500 uppercase">
-              Ошибка даты
-            </span>
-          )}
         </div>
       )}
       <div className="relative flex items-center">
@@ -62,9 +60,11 @@ export const DatePickerField = ({
           type="text"
           value={displayValue}
           onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
           onChange={handleTextChange}
           onClick={handleClick}
           disabled={isDisabled}
+          aria-invalid={Boolean(hasError)}
           className={baseStyles}
         />
         {!isDisabled && (
@@ -74,6 +74,7 @@ export const DatePickerField = ({
             />
             <input
               type="date"
+              min={minDate}
               max={allowFuture ? undefined : today}
               onChange={(e) => {
                 setCursorPos(null);

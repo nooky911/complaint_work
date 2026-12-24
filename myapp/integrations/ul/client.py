@@ -34,15 +34,31 @@ class ULServiceClient:
     """Получает подтверждённые даты ввода локомотивов из UL-сервиса"""
 
     @staticmethod
+    def _reject_encoded_response(response: httpx.Response) -> None:
+        """Отклоняет сжатые ответы до чтения тела"""
+        if any(
+            encoding.strip().lower() not in ("", "identity")
+            for encoding in response.headers.get("content-encoding", "").split(",")
+        ):
+            raise ValueError("UL-сервис вернул сжатый ответ вместо запрошенного несжатого")
+
+    @classmethod
+    def _client(cls) -> httpx.Client:
+        """Создаёт HTTP-клиент для отчётов локомотивов и поездов"""
+        return httpx.Client(
+            timeout=30,
+            verify=settings.UL_SERVICE_VERIFY_SSL,
+            follow_redirects=False,
+            headers={"Accept-Encoding": "identity"},
+            event_hooks={"response": [cls._reject_encoded_response]},
+        )
+
+    @staticmethod
     def get_commissioning_dates() -> dict[tuple[str, int], date]:
         """Возвращает даты по модели и номеру локомотива"""
         base_url = settings.UL_SERVICE_URL.rstrip("/")
         report_url = f"{base_url}/ulservice/DislocationReportElectricLoco/Get"
-        with httpx.Client(
-            timeout=30,
-            verify=settings.UL_SERVICE_VERIFY_SSL,
-            follow_redirects=False,
-        ) as client:
+        with ULServiceClient._client() as client:
             ULServiceClient._login(client, base_url)
 
             report = client.get(
@@ -144,9 +160,7 @@ class ULServiceClient:
     def get_train_identities():
         """Читает появившиеся поезда без проверки даты запуска"""
         base_url = settings.UL_SERVICE_URL.rstrip("/")
-        with httpx.Client(
-            timeout=30, verify=settings.UL_SERVICE_VERIFY_SSL, follow_redirects=False
-        ) as client:
+        with ULServiceClient._client() as client:
             ULServiceClient._login(client, base_url)
             report = client.post(
                 f"{base_url}/ulservice/Api/DislocationReportElectricTrain/GetReport",

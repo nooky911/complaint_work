@@ -9,6 +9,9 @@ from .warranty_work import (
 from myapp.loco.models.equipment import Equipment, EquipmentMalfunction
 from myapp.models.malfunctions import Malfunction
 from .repair_case_equipment import RepairCaseEquipment
+from .case_control import CaseControl
+from .case_task import CaseTask
+from .user_notification import UserCaseNotification
 from .case_files import (
     CaseFile,
     FileCategory,
@@ -37,7 +40,7 @@ from .product_passports import (
     ProductPassportEventItem,
     ProductPassportFile,
 )
-from .user import User, UserEditPartner
+from .user import CaseEditTeam, User, UserEditPartner
 from myapp.train.models.train_models import TrainModel
 from myapp.train.models.equipment import TrainEquipment, TrainEquipmentMalfunction
 from myapp.train.models.case_details import TrainCaseDetails

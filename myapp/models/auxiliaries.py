@@ -11,7 +11,6 @@ class RegionalCenter(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     regional_center_name: Mapped[str] = mapped_column(String(100))
-
     repair_cases: Mapped[list["RepairCaseEquipment"]] = relationship(
         "RepairCaseEquipment", back_populates="regional_center"
     )
@@ -29,7 +28,6 @@ class LocomotiveModel(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     locomotive_model_name: Mapped[str] = mapped_column(String(50))
-
     repair_cases: Mapped[list["RepairCaseEquipment"]] = relationship(
         "RepairCaseEquipment", back_populates="locomotive_model"
     )

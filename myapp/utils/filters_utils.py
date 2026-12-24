@@ -28,65 +28,13 @@ async def execute_query_and_format_results(session, stmt) -> list[dict]:
     return [{"id": row[0], "name": row[1]} for row in res.all()]
 
 
-async def get_distinct_values_with_join(
-    session,
-    column,
-    join_model,
-    join_condition,
-    filtered_conditions=None,
-) -> list[Any]:
-    """Базовый метод для получения уникальных значений через JOIN"""
-    stmt = (
-        select(distinct(column))
-        .select_from(join_model)
-        .join(column.parent.class_, join_condition)
+async def get_distinct_case_values(session, column, filtered_conditions) -> list[Any]:
+    """Получить значения поля случая или документов с учетом всех выбранных фильтров"""
+    stmt = _add_case_document_joins(
+        select(distinct(column)).select_from(RepairCaseEquipment)
     )
-
-    if join_model is WarrantyWork:
-        stmt = stmt.outerjoin(WaybillDoc, RepairCaseEquipment.id == WaybillDoc.case_id)
-    elif join_model is WaybillDoc:
-        stmt = stmt.outerjoin(
-            WarrantyWork, RepairCaseEquipment.id == WarrantyWork.case_id
-        )
-    elif join_model is RepairCaseEquipment:
-        if column.parent.class_ is WarrantyWork:
-            stmt = stmt.outerjoin(
-                WaybillDoc, RepairCaseEquipment.id == WaybillDoc.case_id
-            )
-        elif column.parent.class_ is WaybillDoc:
-            stmt = stmt.outerjoin(
-                WarrantyWork, RepairCaseEquipment.id == WarrantyWork.case_id
-            )
-        else:
-            stmt = _add_case_document_joins(stmt)
-
-    if filtered_conditions:
-        stmt = stmt.where(and_(*filtered_conditions))
-
-    stmt = stmt.order_by(asc(column))
-    res = await session.execute(stmt)
-    return process_query_results(res)
-
-
-async def get_distinct_values(
-    session,
-    column,
-    filtered_conditions=None,
-) -> list[Any]:
-    """Получить уникальные значения колонки (без JOIN)"""
-    if column.table is RepairCaseEquipment.__table__:
-        stmt = _add_case_document_joins(
-            select(distinct(column)).select_from(RepairCaseEquipment)
-        ).where(column.isnot(None))
-    else:
-        stmt = select(distinct(column)).where(column.isnot(None))
-
-    if filtered_conditions:
-        stmt = stmt.where(and_(*filtered_conditions))
-
-    stmt = stmt.order_by(asc(column))
-    res = await session.execute(stmt)
-    return process_query_results(res)
+    stmt = stmt.where(column.isnot(None), *filtered_conditions).order_by(asc(column))
+    return process_query_results(await session.execute(stmt))
 
 
 async def get_used_items_with_base_join(

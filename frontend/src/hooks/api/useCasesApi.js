@@ -1,3 +1,4 @@
+import { useCaseEvents } from "./useCaseEvents";
 import { useAuth } from "../../context/AuthContext";
 import { restrictedApi } from "../../api/restrictedView";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -42,9 +43,12 @@ export const useFilterOptions = (enabled = true) => {
   const { user } = useAuth();
   return useQuery({
     queryKey: ["filter-options", "static", user?.id, !!user?.restricted_access],
-    queryFn: async () => {
-      if (user?.restricted_access) return restrictedApi.filters();
-      const res = await api.get("/references/filter-options");
+    queryFn: async ({ signal }) => {
+      if (user?.restricted_access) return restrictedApi.filters(undefined, signal);
+      const res = await api.get("/references/filter-options", {
+        signal,
+        params: { compact: true },
+      });
       return res.data;
     },
     staleTime: 10 * 60 * 1000, // 10 минут
@@ -53,7 +57,7 @@ export const useFilterOptions = (enabled = true) => {
 };
 
 // Хук для динамических опций фильтров
-export const useDynamicFilterOptions = (filters, direction = "loco") => {
+export const useDynamicFilterOptions = (filters, direction = "loco", enabled = true) => {
   const { user } = useAuth();
   const memoizedParams = useMemo(() => {
     const params = buildFilterParams(filters, 0, 50);
@@ -62,30 +66,37 @@ export const useDynamicFilterOptions = (filters, direction = "loco") => {
     return params.toString();
   }, [filters]);
 
+  const active = enabled && user?.id != null && memoizedParams.length > 0;
   return useQuery({
     queryKey: [
       "dynamicFilterOptions",
       direction,
       user?.id,
       !!user?.restricted_access,
-      memoizedParams,
+      // Отдельный неактивный ключ сразу снимает наблюдение с выполняемого запроса.
+      active ? memoizedParams : null,
+      active && direction === "loco" && (filters.my_team_only || filters.my_responsibility)
+        ? user?.edit_team_id ?? null
+        : null,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (direction === "train")
         return (
           await api.get("/train/filter-options", {
-            params: { filters: JSON.stringify(filters) },
+            params: { filters: JSON.stringify(filters), compact: true },
+            signal,
           })
         ).data;
-      if (user?.restricted_access) return restrictedApi.filters(filters);
+      if (user?.restricted_access) return restrictedApi.filters(filters, signal);
       const res = await api.get(
         `/references/dynamic-filter-options?${memoizedParams}`,
+        { signal, params: { compact: true } },
       );
       return res.data;
     },
     staleTime: 2 * 60 * 1000,
     gcTime: 5 * 60 * 1000,
-    enabled: memoizedParams.length > 0,
+    enabled: active,
     refetchOnWindowFocus: false,
   });
 };
@@ -97,8 +108,10 @@ export const useCasesList = (
   page = 1,
   limit = 25,
   direction = "loco",
+  { enabled = true, subscribe = true } = {},
 ) => {
   const { user } = useAuth();
+  useCaseEvents(direction, enabled && subscribe ? user?.id : null);
   return useQuery({
     queryKey: [
       direction === "train" ? "train-cases" : "cases",
@@ -108,11 +121,15 @@ export const useCasesList = (
       sortOrder,
       page,
       limit,
+      direction === "loco" && (filters.my_team_only || filters.my_responsibility)
+        ? user?.edit_team_id ?? null
+        : null,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (direction === "train") {
         return (
           await api.get("/train/cases", {
+            signal,
             params: {
               page,
               limit,
@@ -128,12 +145,11 @@ export const useCasesList = (
       const skip = (page - 1) * limit;
       const params = buildFilterParams(filters, skip, limit);
       params.append("sort_order", sortOrder);
-      const res = await api.get(`/cases/?${params.toString()}`);
+      const res = await api.get(`/cases/?${params.toString()}`, { signal });
       return res.data;
     },
     staleTime: 2 * 60 * 1000,
-    enabled: true,
-    refetchInterval: 5000,
+    enabled,
     refetchOnWindowFocus: true,
   });
 };
@@ -161,8 +177,8 @@ export const useUpdateCase = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ caseId, data }) => {
-      const res = await api.patch(`/cases/${caseId}`, data);
+    mutationFn: async ({ caseId, data, headers }) => {
+      const res = await api.patch(`/cases/${caseId}`, data, { headers });
       return res.data;
     },
     onMutate: async ({ caseId, data }) => {
@@ -227,37 +243,14 @@ export const useDeleteCase = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (caseId) => {
-      await api.delete(`/cases/${caseId}`);
-      return caseId;
-    },
-    onMutate: async (caseId) => {
-      await queryClient.cancelQueries({ queryKey: ["cases"] });
-      const previousCases = queryClient.getQueriesData({ queryKey: ["cases"] });
-
-      queryClient.setQueriesData({ queryKey: ["cases"] }, (old) => {
-        if (!old || !Array.isArray(old.items)) return old;
-        return {
-          ...old,
-          items: old.items.filter((c) => c.id !== caseId),
-          total: Math.max(0, old.total - 1),
-        };
+    mutationFn: async ({ caseId, revision }) => {
+      await api.delete(`/cases/${caseId}`, {
+        params: { expected_revision: revision },
       });
-
-      return { previousCases };
     },
-    onError: (error, caseId, context) => {
-      if (context?.previousCases) {
-        context.previousCases.forEach(([key, value]) =>
-          queryClient.setQueryData(key, value),
-        );
-      }
-    },
-    onSettled: () => {
+    onSettled: (_data, _error, { caseId }) => {
       queryClient.invalidateQueries({ queryKey: ["cases"] });
-      queryClient.invalidateQueries({
-        queryKey: ["cases", "all", "numbering"],
-      });
+      queryClient.invalidateQueries({ queryKey: ["case", caseId] });
     },
   });
 };
@@ -267,8 +260,8 @@ export const useLockCase = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (caseId) => {
-      const res = await api.post(`/cases/${caseId}/lock`);
+    mutationFn: async ({ caseId, headers }) => {
+      const res = await api.post(`/cases/${caseId}/lock`, null, { headers });
       return res.data;
     },
     onSuccess: (updatedCase) => {
@@ -283,8 +276,8 @@ export const useUnlockCase = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (caseId) => {
-      await api.post(`/cases/${caseId}/unlock`);
+    mutationFn: async ({ caseId, headers }) => {
+      await api.post(`/cases/${caseId}/unlock`, null, { headers });
       return caseId;
     },
     onSuccess: (caseId) => {

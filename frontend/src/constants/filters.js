@@ -36,6 +36,14 @@ export const INITIAL_FILTERS = {
   element_serial_number_old: [],
 
   status: [],
+  case_stat: "",
+  my_team_only: null,
+  my_responsibility: null,
+  task_kind: [],
+  task_status: [],
+  task_recipient_id: [],
+  on_control: null,
+  my_reminders: null,
 
   notification_number: [],
   re_notification_number: [],
@@ -93,7 +101,8 @@ export const SECTIONS_KEYS = {
     "element_serial_number_new",
   ],
   suppliers: ["supplier_id"],
-  status: ["status", "creator_id"],
+  status: ["status", "user_id", "case_stat", "my_team_only", "my_responsibility"],
+  tasks: ["task_kind", "task_status", "task_recipient_id", "on_control", "my_reminders"],
   documents: [
     "notification_number",
     "notification_date",

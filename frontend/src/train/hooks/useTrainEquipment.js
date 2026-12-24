@@ -4,7 +4,7 @@ import api from "../../api/api";
 import { formatToDB } from "../../utils/formatters";
 import { trainCasePayload } from "../utils/caseFormData";
 import { formatWagonNumbers } from "../../utils/formatters";
-import { useEquipmentHierarchy } from "../../hooks/equipment/useEquipmentHierarchy";
+import { useEquipmentHierarchy } from "../../hooks/useEquipmentHierarchy";
 import {
   text,
   resetTrainEquipment,
@@ -236,6 +236,7 @@ export function useTrainEquipment(
   }[data.repair_type_id];
   const replacementKey = sourceKey ? `new_${sourceKey}` : null;
   const source = byId.get(data.train[sourceKey]);
+  const previewReplacement = !!replacementKey && data.train.passport_node_ids.length > 0;
   const replacementLinks = (passport.data?.nodes || [])
     .filter((node) => data.train.passport_node_ids.includes(node.id))
     .map((node) => ({
@@ -266,10 +267,18 @@ export function useTrainEquipment(
         )
       ).data,
     enabled:
-      editing && !!replacementKey && !classifierLoading && !selectionError,
+      editing && previewReplacement && !classifierLoading && !selectionError,
     retry: false,
     staleTime: 0,
   });
+  const hasReplacementPlan = replacementQuery.isSuccess && Array.isArray(replacementQuery.data);
+  // Только успешный пустой план означает ручную замену. Ошибка или загрузка не означают пустой план.
+  const usesPassportReplacement = previewReplacement &&
+    (!hasReplacementPlan || replacementQuery.data.length > 0);
+  const replacementBlocked = previewReplacement && (
+    !hasReplacementPlan || replacementQuery.isFetching ||
+    (usesPassportReplacement && data._passport_replacement_invalid !== false)
+  );
 
   const selectedType =
     byId.get(data.train.equipment_id)?.parent_id || data.train.type_id;
@@ -410,6 +419,8 @@ export function useTrainEquipment(
     levels,
     replacementKey,
     replacementQuery,
+    usesPassportReplacement,
+    replacementBlocked,
     replacementLinks,
     source,
     selectedType,

@@ -9,7 +9,6 @@ from myapp.models.auxiliaries import (
     EquipmentOwner,
     FaultDiscoveryPlace,
     LocomotiveModel,
-    LocomotiveNumberException,
     RegionalCenter,
     RepairPerformer,
     RepairType,
@@ -17,7 +16,6 @@ from myapp.models.auxiliaries import (
 )
 from myapp.loco.models.equipment import EquipmentMalfunction
 from myapp.models.malfunctions import Malfunction
-from myapp.models.product_passports import ProductPassport
 from myapp.models.warranty_work import (
     DecisionSummary,
     InvestigationReason,
@@ -27,9 +25,9 @@ from myapp.models.warranty_work import (
 )
 from myapp.models.waybill_docs import ShippingProvider
 from myapp.services.cache_service import cached
-from myapp.services.omega_services.product_passport_service import (
-    ProductPassportService,
-)
+from myapp.services.warranty_service import WarrantyService
+from myapp.train.models.equipment import TrainEquipment, TrainEquipmentMalfunction
+from myapp.train.models.train_models import TrainModel
 
 
 class ReferenceService:
@@ -49,56 +47,6 @@ class ReferenceService:
         return not name.casefold().strip().startswith("инспекция")
 
     @staticmethod
-    async def get_locomotive_numbers(
-        session, locomotive_model_id: int, search: str = "", limit: int = 50
-    ) -> list[dict]:
-        """Поиск только внутри выбранной модели; исключения берём из БД"""
-        exceptions = (
-            await session.scalars(
-                select(LocomotiveNumberException).where(
-                    LocomotiveNumberException.locomotive_model_id == locomotive_model_id
-                )
-            )
-        ).all()
-        variants = {
-            item.locomotive_number: dict(
-                locomotive_number=item.locomotive_number,
-                passport_id=None,
-                section_mask=item.section_mask,
-            )
-            for item in exceptions
-        }
-        escaped = (
-            search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        )
-        passports = (
-            await session.scalars(
-                select(ProductPassport)
-                .where(
-                    ProductPassport.locomotive_model_id == locomotive_model_id,
-                    ProductPassport.product_number.ilike(f"%{escaped}%", escape="\\"),
-                )
-                .order_by(ProductPassport.product_number)
-                .limit(limit + len(exceptions))
-            )
-        ).all()
-        masks = await ProductPassportService.get_section_masks(
-            session, [p.id for p in passports]
-        )
-        for passport in passports:
-            if passport.product_number not in variants and masks.get(passport.id):
-                variants[passport.product_number] = dict(
-                    locomotive_number=passport.product_number,
-                    passport_id=passport.id,
-                    section_mask=masks[passport.id],
-                )
-        return [
-            variants[number]
-            for number in sorted(variants)
-            if search.strip().casefold() in number.casefold()
-        ][:limit]
-
-    @staticmethod
     def _map_to_id_name(rows) -> list[dict]:
         """Вспомогательная функция для формирования стандартного списка id/name"""
         return [{"id": r[0], "name": r[1]} for r in rows]
@@ -116,16 +64,19 @@ class ReferenceService:
         results = await asyncio.gather(*(run_query(name, stmt) for name, stmt in tasks))
         return {name: rows for name, rows in results}
 
+    @classmethod
+    async def get_case_form_references(cls) -> dict[str, Any]:
+        """Собирает справочники локомотивной формы; общий кэш используется и поездами"""
+        common, loco = await asyncio.gather(
+            cls.get_common_references(), cls._get_loco_references()
+        )
+        return {**common, **loco}
+
     @staticmethod
     @cached(ttl_seconds=600)
-    async def get_case_form_references() -> dict[str, Any]:
-        """Получить ВСЕ справочники для формы создания/редактирования случая"""
-
-        tasks = [
-            (
-                "regional_centers",
-                select(RegionalCenter.id, RegionalCenter.regional_center_name),
-            ),
+    async def _get_loco_references() -> dict[str, Any]:
+        """Кэширует справочники локомотивной формы"""
+        res_dict = await ReferenceService._execute_tasks([
             (
                 "locomotive_models",
                 select(LocomotiveModel.id, LocomotiveModel.locomotive_model_name),
@@ -138,6 +89,37 @@ class ReferenceService:
                 ).where(
                     ~FaultDiscoveryPlace.fault_discovery_places_name.ilike("инспекция%")
                 ),
+            ),
+            (
+                "equipment_malfunctions",
+                select(
+                    EquipmentMalfunction.equipment_id,
+                    EquipmentMalfunction.malfunction_id,
+                ),
+            ),
+        ])
+        return {
+            "locomotive_models": ReferenceService._map_to_id_name(
+                res_dict["locomotive_models"]
+            ),
+            "fault_discovered_at": ReferenceService._map_to_id_name(
+                res_dict["fault_discovery_places"]
+            ),
+            "equipment_malfunctions": [
+                {"equipment_id": r[0], "malfunction_id": r[1]}
+                for r in res_dict["equipment_malfunctions"]
+            ],
+        }
+
+    @staticmethod
+    @cached(ttl_seconds=600)
+    async def get_common_references() -> dict[str, Any]:
+        """Кэширует общие справочники обоих направлений"""
+
+        tasks = [
+            (
+                "regional_centers",
+                select(RegionalCenter.id, RegionalCenter.regional_center_name),
             ),
             (
                 "repair_types",
@@ -191,13 +173,6 @@ class ReferenceService:
                 select(InvestigationReason.id, InvestigationReason.reason_name),
             ),
             (
-                "equipment_malfunctions",
-                select(
-                    EquipmentMalfunction.equipment_id,
-                    EquipmentMalfunction.malfunction_id,
-                ),
-            ),
-            (
                 "shipping_providers",
                 select(ShippingProvider.id, ShippingProvider.name_provider),
             ),
@@ -208,12 +183,6 @@ class ReferenceService:
         return {
             "regional_centers": ReferenceService._map_to_id_name(
                 res_dict["regional_centers"]
-            ),
-            "locomotive_models": ReferenceService._map_to_id_name(
-                res_dict["locomotive_models"]
-            ),
-            "fault_discovered_at": ReferenceService._map_to_id_name(
-                res_dict["fault_discovery_places"]
             ),
             "repair_types": [
                 {"id": r[0], "name": r[1], "auto_fill_strategy": r[2]}
@@ -229,10 +198,6 @@ class ReferenceService:
                 res_dict["destination_types"]
             ),
             "malfunctions": ReferenceService._map_to_id_name(res_dict["malfunctions"]),
-            "equipment_malfunctions": [
-                {"equipment_id": r[0], "malfunction_id": r[1]}
-                for r in res_dict["equipment_malfunctions"]
-            ],
             "suppliers": ReferenceService._map_to_id_name(res_dict["suppliers"]),
             "notification_summaries": ReferenceService._map_to_id_name(
                 res_dict["notification_summaries"]
@@ -253,6 +218,50 @@ class ReferenceService:
                 res_dict["shipping_providers"]
             ),
         }
+
+    @classmethod
+    async def get_train_case_form_references(cls, session) -> dict[str, Any]:
+        """Дополняет общие справочники поездным деревом и разрешёнными вариантами"""
+        result = WarrantyService.filter_train_references(
+            await cls.get_common_references()
+        )
+        result["repair_types"] = [
+            item for item in result.get("repair_types", []) if item["id"] != 8
+        ]
+        result["fault_discovered_at"] = [
+            dict(id=e.id, name=e.name)
+            for e in (await session.scalars(select(FaultDiscoveryPlace))).all()
+            if cls.discovery_allowed(e.name, "train")
+        ]
+        result["train_models"] = [
+            dict(id=m.id, name=m.train_model_name)
+            for m in (await session.scalars(select(TrainModel))).all()
+        ]
+        result["equipment"] = [
+            dict(
+                id=e.id,
+                name=e.equipment_name,
+                parent_id=e.parent_id,
+                level=e.level,
+                supplier_id=e.supplier_id,
+                designation=e.designation,
+            )
+            for e in (
+                await session.scalars(select(TrainEquipment).order_by(TrainEquipment.id))
+            ).all()
+        ]
+        result["equipment_malfunctions"] = [
+            dict(equipment_id=e, malfunction_id=m)
+            for e, m in (
+                await session.execute(
+                    select(
+                        TrainEquipmentMalfunction.equipment_id,
+                        TrainEquipmentMalfunction.malfunction_id,
+                    )
+                )
+            ).all()
+        ]
+        return result
 
     @staticmethod
     async def get_equipment_management_references() -> dict[str, Any]:

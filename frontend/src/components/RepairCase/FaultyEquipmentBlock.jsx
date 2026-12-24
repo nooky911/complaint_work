@@ -1,27 +1,20 @@
-import { SECTIONS_CONFIG } from "../../constants/sections_mask";
-import { PassportInstanceSummary } from "../../loco/equipment/components/PassportEquipmentFields.jsx";
+import { ColorBlock } from "../shared/ColorBlock";
+import { activeSections } from "../../constants/sections_mask";
+import { PassportInstanceSummary } from "../equipment/PassportCaseEquipment";
 import { Package } from "lucide-react";
-import { formatSerialNumber,
+import {
+  formatSerialNumber,
   formatDate,
   formatEquipmentName,
   getText,
 } from "../../utils/formatters";
 import { DataField } from "../inputs/index.jsx";
-import { EquipmentHierarchyEditor } from "../EquipmentHierarchyEditor";
 import { BLOCK_TITLES, REPAIR_FIELDS_LABELS } from "../../constants/labels";
 import { Tooltip } from "../../utils/Tooltip";
 
 export const FaultyEquipmentBlock = ({
   isEditing,
   repairCase,
-  currentData,
-  updateField,
-  references,
-  allEquipment,
-  handleEquipmentSelect,
-  faultyValidation,
-  showError,
-  validation,
   editor,
 }) => {
   const displayItems = [...(repairCase.passport_links || [])];
@@ -30,9 +23,9 @@ export const FaultyEquipmentBlock = ({
     const context = item.context || {};
     sections.set(context.section ?? context.section_name ?? "—", context);
   }
-  for (const section of SECTIONS_CONFIG) {
-    if (repairCase.section_mask & section.bit) {
-      sections.set(section.bit, { section: section.bit, section_name: section.label });
+  if (repairCase.direction !== "train") {
+    for (const { bit, label } of activeSections(repairCase.section_mask)) {
+      sections.set(bit, { section: bit, section_name: label });
     }
   }
   for (const context of repairCase.equipment_contexts || []) {
@@ -41,10 +34,13 @@ export const FaultyEquipmentBlock = ({
   for (const role of ["component", "element"]) {
     if (displayItems.some((item) => item.role === role)) continue;
     const equipment = repairCase[`${role}_equipment`];
-    const rows = (repairCase.manual_faulty_items || []).filter((row) => row.role === role);
+    const rows = (repairCase.manual_faulty_items || []).filter(
+      (row) => row.role === role,
+    );
     const legacySerial = repairCase[`${role}_serial_number_old`];
     const legacyDate = repairCase[`${role}_manufacture_date_old`];
-    if (role === "element" && !equipment?.id && !legacySerial && !legacyDate) continue;
+    if (role === "element" && !equipment?.id && !legacySerial && !legacyDate)
+      continue;
     const legacy = {
       quantity: repairCase[`${role}_quantity`],
       serial_number: legacySerial,
@@ -56,13 +52,16 @@ export const FaultyEquipmentBlock = ({
     } else if (sections.size <= 1) {
       contexts = [...sections.values()].map((context) => [context, legacy]);
     } else {
-      const label = repairCase.direction === "train" ? "Не указан" : "Не указана";
+      const label =
+        repairCase.direction === "train" ? "Не указан" : "Не указана";
       contexts = [[{ section_name: label }, legacy]];
     }
     for (const [context, row] of contexts) {
       if (!context) continue;
       displayItems.push({
-        role, node_id: `manual-${role}-${context.section ?? "common"}`, context,
+        role,
+        node_id: `manual-${role}-${context.section ?? "common"}`,
+        context,
         state: {
           equipment_name: formatEquipmentName(equipment?.name, row.quantity),
           serial_number: row.serial_number,
@@ -72,40 +71,22 @@ export const FaultyEquipmentBlock = ({
     }
   }
   return (
-    <div className="space-y-1">
-      <div className="relative mb-3 flex items-center gap-2 rounded-lg border border-blue-100 bg-gradient-to-r from-blue-50 to-white px-3 py-2 shadow-md">
-        <div
-          className={`absolute top-0 bottom-0 left-0 w-1 rounded-l-lg ${
-            isEditing ? "bg-blue-600" : "bg-blue-600"
-          }`}
-        ></div>
-        <Package className="h-4 w-4 text-blue-500" />
-        <h3 className="text-xs font-bold tracking-wider text-blue-700 uppercase">
-          {BLOCK_TITLES.equipment_block}
-        </h3>
-      </div>
-
+    <ColorBlock
+      joinedHeader
+      blockTitle={BLOCK_TITLES.equipment_block}
+      blockIcon={<Package className="size-4" aria-hidden="true" />}
+      blockColor="blue"
+    >
       {isEditing ? (
         <div className="space-y-2">
-          {editor || (
-            <EquipmentHierarchyEditor
-              isEditing={isEditing}
-              currentId={currentData.element_equipment_id || currentData.component_equipment_id}
-              onSelect={handleEquipmentSelect}
-              currentData={currentData}
-              updateField={updateField}
-              references={references}
-              allEquipment={allEquipment}
-              faultyValidation={faultyValidation}
-              showError={showError}
-              errorDesignation={showError && validation.isDesignationMissing}
-              errorMalfunction={showError && validation.isMalfunctionMissing}
-            />
-          )}
+          {editor}
         </div>
       ) : (
-        <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-200/50 p-3 shadow-sm">
-          <PassportInstanceSummary items={displayItems} groupLabel={repairCase.direction === "train" ? "Вагон" : "Секция"} />
+        <div className="space-y-3">
+          <PassportInstanceSummary
+            items={displayItems}
+            groupLabel={repairCase.direction === "train" ? REPAIR_FIELDS_LABELS.wagon : REPAIR_FIELDS_LABELS.section}
+          />
           {!displayItems.length && (
             <div className="grid grid-cols-3 gap-4">
               <Tooltip
@@ -124,10 +105,17 @@ export const FaultyEquipmentBlock = ({
                 />
               </Tooltip>
 
-              <Tooltip overflowOnly text={formatSerialNumber(repairCase.component_serial_number_old)}>
+              <Tooltip
+                overflowOnly
+                text={formatSerialNumber(
+                  repairCase.component_serial_number_old,
+                )}
+              >
                 <DataField
                   label={REPAIR_FIELDS_LABELS.component_serial_number}
-                  value={formatSerialNumber(repairCase.component_serial_number_old)}
+                  value={formatSerialNumber(
+                    repairCase.component_serial_number_old,
+                  )}
                 />
               </Tooltip>
               <DataField
@@ -144,7 +132,7 @@ export const FaultyEquipmentBlock = ({
             <div className="grid grid-cols-3 gap-4">
               <div className="col-span-1">
                 <Tooltip
-                overflowOnly
+                  overflowOnly
                   text={repairCase.element_equipment?.name?.replace(/_/g, " ")}
                 >
                   <DataField
@@ -157,10 +145,15 @@ export const FaultyEquipmentBlock = ({
                   />
                 </Tooltip>
               </div>
-              <Tooltip overflowOnly text={formatSerialNumber(repairCase.element_serial_number_old)}>
+              <Tooltip
+                overflowOnly
+                text={formatSerialNumber(repairCase.element_serial_number_old)}
+              >
                 <DataField
                   label={REPAIR_FIELDS_LABELS.element_serial_number}
-                  value={formatSerialNumber(repairCase.element_serial_number_old)}
+                  value={formatSerialNumber(
+                    repairCase.element_serial_number_old,
+                  )}
                 />
               </Tooltip>
               <DataField
@@ -187,6 +180,6 @@ export const FaultyEquipmentBlock = ({
           )}
         </div>
       )}
-    </div>
+    </ColorBlock>
   );
 };

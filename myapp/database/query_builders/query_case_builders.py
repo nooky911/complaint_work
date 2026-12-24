@@ -1,9 +1,49 @@
-from sqlalchemy.orm import joinedload
+from sqlalchemy import String, func, select
+from sqlalchemy.orm import aliased, joinedload
+from sqlalchemy.sql.selectable import CTE
 
 from myapp.loco.models.equipment import Equipment
 from myapp.models.repair_case_equipment import RepairCaseEquipment
 from myapp.models.waybill_docs import WaybillDoc
 from myapp.models.warranty_work import WarrantyWork
+
+
+def numbered_cases(direction: str | None = None) -> CTE:
+    """Нумерует случаи по ID внутри направления до фильтров, прав и пагинации"""
+    row_number = func.row_number()
+    if direction is None:
+        number = row_number.over(
+            partition_by=RepairCaseEquipment.direction, order_by=RepairCaseEquipment.id
+        )
+    else:
+        number = row_number.over(order_by=RepairCaseEquipment.id)
+    stmt = select(RepairCaseEquipment.id, number.label("display_number"))
+    if direction is not None:
+        stmt = stmt.where(RepairCaseEquipment.direction == direction)
+    return stmt.cte()
+
+
+def case_display_number():
+    """Вычисляет тот же номер для отдельной строки случая без полного списка"""
+    candidate = aliased(RepairCaseEquipment)
+    return (
+        select(func.count())
+        .where(
+            candidate.direction == RepairCaseEquipment.direction,
+            candidate.id <= RepairCaseEquipment.id,
+        )
+        .correlate(RepairCaseEquipment)
+        .scalar_subquery()
+    )
+
+
+def display_numbers_stmt(direction: str, search: str, limit: int):
+    """Показывает последние номера или первые совпадения по началу номера"""
+    number = numbered_cases(direction).c.display_number
+    stmt = select(number)
+    if search:
+        stmt = stmt.where(number.cast(String).startswith(search, autoescape=True))
+    return stmt.order_by(number.asc() if search else number.desc()).limit(limit)
 
 
 def load_list_relations():

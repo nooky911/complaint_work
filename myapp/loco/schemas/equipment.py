@@ -4,7 +4,7 @@ from myapp.schemas.catalogs import MalfunctionResponse, EquipmentName
 
 
 class EquipmentWithPathResponse(BaseModel):
-    """Схема для equipment в выпадающих списках при выборе типа/оборудования/ и т.д."""
+    """Схема для equipment в выпадающих списках при выборе типа/оборудования/ и т.д"""
 
     id: int
     name: str

@@ -1,3 +1,4 @@
+import { NOTICE_LABELS } from "../../constants/labels";
 import { useEffect } from "react";
 import { X, AlertCircle, CheckCircle, Info, AlertTriangle } from "lucide-react";
 
@@ -54,7 +55,7 @@ export const ErrorToast = ({
 
   return (
     <div
-      className={`${staticPosition ? "relative" : "fixed top-10 right-10"} z-[100] flex transform items-center gap-3 rounded-xl border ${config.borderColor} ${config.bgColor} p-4 shadow-2xl transition-all duration-300 ${
+      className={`${staticPosition ? "relative" : "fixed top-10 right-10"} z-100 flex transform items-center gap-3 rounded-xl border ${config.borderColor} ${config.bgColor} p-4 shadow-2xl transition-all duration-300 ${
         show
           ? "translate-x-0 opacity-100"
           : "pointer-events-none translate-x-10 opacity-0"
@@ -73,7 +74,7 @@ export const ErrorToast = ({
       </div>
       <button
         onClick={onClose}
-        aria-label="Закрыть уведомление"
+        aria-label={NOTICE_LABELS.close}
         className="ml-2 text-slate-400 hover:text-slate-600"
       >
         <X size={16} />

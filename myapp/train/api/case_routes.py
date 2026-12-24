@@ -1,103 +1,48 @@
 import json
-
 from typing import Annotated, Literal
+from uuid import UUID
 from fastapi.responses import StreamingResponse
-from fastapi import APIRouter, Depends, Query, HTTPException
-from sqlalchemy import select, func, String
+from fastapi import APIRouter, Depends, Header, Query, HTTPException, Path, Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import date
 
 from myapp.auth.dependencies import get_current_user, require_can_edit_case
 from myapp.database.base import get_db
+from myapp.auth.tokens import case_avatar_grant
 from myapp.models.user import User
-from myapp.models.product_passports import ProductPassport, ProductPassportNode
 from myapp.models.repair_case_equipment import RepairCaseEquipment as Case
-from myapp.train.models.case_details import TrainCaseDetails
-from myapp.train.models.equipment import TrainEquipment, TrainEquipmentMalfunction
-from myapp.train.models.train_models import TrainModel
+from myapp.schemas.references import CaseFilterSuggestion
 from myapp.train.schemas.cases import TrainCaseInput, TrainReplacementPreview
 from myapp.services import CaseValidationError
-from myapp.services.omega_services.passport_case_service import PassportCaseService
 from myapp.train.services.passport_selection_service import (
-    train_passport_links,
-    train_replacement_plan,
+    passports_for_model,
+    train_passport_view,
+    preview_train_replacement,
 )
 from myapp.train.services.export_service import export_train_cases
-from myapp.train.services.case_service import TrainCaseService, wagon_nodes
-from myapp.train.services.passport_selection_service import passport_selection
+from myapp.train.services.case_service import TrainCaseService
 from myapp.services.reference_service import ReferenceService
-from myapp.services.warranty_service import WarrantyService
-from myapp.models.auxiliaries import FaultDiscoveryPlace
-from myapp.services.case_service import CaseService
-from myapp.loco.services.case_status_service import CaseStatusService
-from myapp.database.query_builders.query_case_builders import load_detail_relations
-from myapp.services.user_access_service import UserAccessService
-from myapp.train.services.filter_service import (
-    apply_train_filters,
-    train_filter_options,
-)
+from myapp.services.case_lock_service import CaseLockService
+from myapp.services.case_delete_service import CaseDeleteService
+from myapp.train.services.filter_service import train_case_numbers, train_filter_options, train_filter_suggestions
 
 router = APIRouter(prefix="/train", tags=["Электропоезда"])
 Session = Annotated[AsyncSession, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
+LeaseHeader = Annotated[UUID, Header(alias="X-Case-Lease")]
 
 
 @router.get("/references")
 async def references(session: Session, user: CurrentUser):
     """Возвращает общие справочники и отдельное поездное дерево оборудования"""
-    result = WarrantyService.filter_train_references(dict(await ReferenceService.get_case_form_references()))
-    result["repair_types"] = [item for item in result.get("repair_types", []) if item["id"] != 8]
-    result.pop("locomotive_models", None)
-    result["fault_discovered_at"] = [
-        dict(id=e.id, name=e.name)
-        for e in (await session.scalars(select(FaultDiscoveryPlace))).all()
-        if ReferenceService.discovery_allowed(e.name, "train")
-    ]
-    result["train_models"] = [
-        dict(id=m.id, name=m.train_model_name)
-        for m in (await session.scalars(select(TrainModel))).all()
-    ]
-    result["equipment"] = [
-        dict(
-            id=e.id,
-            name=e.equipment_name,
-            parent_id=e.parent_id,
-            level=e.level,
-            supplier_id=e.supplier_id,
-            designation=e.designation,
-        )
-        for e in (
-            await session.scalars(select(TrainEquipment).order_by(TrainEquipment.id))
-        ).all()
-    ]
-    result["equipment_malfunctions"] = [
-        dict(equipment_id=e, malfunction_id=m)
-        for e, m in (
-            await session.execute(
-                select(
-                    TrainEquipmentMalfunction.equipment_id,
-                    TrainEquipmentMalfunction.malfunction_id,
-                )
-            )
-        ).all()
-    ]
-    return result
+    return await ReferenceService.get_train_case_form_references(session)
 
 
 @router.get("/passports")
 async def passports(session: Session, user: CurrentUser, model_id: int = Query(gt=0)):
     """Предлагает только номера поездов с уже загруженным паспортом"""
-    return [
-        dict(id=p.id, number=p.product_number, name=p.omega_name)
-        for p in (
-            await session.scalars(
-                select(ProductPassport)
-                .where(ProductPassport.train_model_id == model_id)
-                .order_by(ProductPassport.product_number)
-            )
-        ).all()
-    ]
+    return await passports_for_model(session, model_id)
 
 
 @router.post("/passports/{passport_id}/replacement-preview")
@@ -108,30 +53,7 @@ async def replacement_preview(
     if user.role not in ("editor", "superadmin"):
         raise HTTPException(403, "Недостаточно прав")
     try:
-        passport, nodes, states, equipment, _, _ = await passport_selection(
-            session,
-            passport_id,
-            data.train.wagon_node_ids,
-            data.fault_date,
-            data.case_id,
-        )
-        if passport.train_model_id != data.train.train_model_id:
-            raise HTTPException(422, "Паспорт не соответствует модели поезда")
-        by_code = {node.omega_code: node for node in nodes.values()}
-        links = train_passport_links(
-            data.train,
-            nodes,
-            states,
-            by_code,
-            (
-                [link.model_dump() for link in data.passport_links]
-                if data.passport_links is not None
-                else None
-            ),
-        )
-        return train_replacement_plan(
-            nodes, states, equipment, by_code, data.train, data.repair_type_id, links
-        )
+        return await preview_train_replacement(session, passport_id, data)
     except CaseValidationError as exc:
         raise HTTPException(409 if exc.field == "revision" else 422, str(exc)) from exc
 
@@ -146,60 +68,31 @@ async def passport_nodes(
     case_id: int | None = None,
 ):
     """Возвращает вагоны и экземпляры оборудования выбранного поездного паспорта"""
-    p = await session.get(ProductPassport, passport_id)
-    if not p or p.train_model_id is None:
-        raise HTTPException(404, "Поездной паспорт не найден")
-    _, node_map, states, catalogue, owners, allowed = await passport_selection(
+    result = await train_passport_view(
         session,
         passport_id,
         [int(value) for value in wagon_node_ids.split(",") if value],
         fault_date,
         case_id,
     )
-    nodes = list(node_map.values())
-    return dict(
-        allowed_equipment_ids=allowed,
-        wagons=[
-            dict(id=n.id, name=n.tree_name, omega_code=n.omega_code)
-            for n in wagon_nodes(nodes)
-        ],
-        nodes=[
-            dict(
-                id=n.id,
-                name=states[n.id].get("full_name")
-                or states[n.id].get("tree_name")
-                or n.tree_name,
-                tree_name=n.tree_name,
-                omega_code=n.omega_code,
-                parent_omega_code=n.parent_omega_code,
-                wagon_id=owners.get(n.id),
-                version=n.version,
-                serial_number=states[n.id].get("serial_number"),
-                manufacture_date=states[n.id].get("manufacture_date_text")
-                or states[n.id].get("manufacture_date"),
-                designation=n.designation,
-                equipment_id=states[n.id].get("equipment_id"),
-                supplier_id=(
-                    catalogue[states[n.id].get("equipment_id")]["supplier_id"]
-                    if states[n.id].get("equipment_id") in catalogue
-                    else n.supplier_id
-                ),
-                manufacturer=(
-                    catalogue[states[n.id].get("equipment_id")]["manufacturer"]
-                    if states[n.id].get("equipment_id") in catalogue
-                    else n.manufacturer
-                ),
-            )
-            for n in nodes
-            if states[n.id].get("is_present", True)
-        ],
-    )
+    if result is None:
+        raise HTTPException(404, "Поездной паспорт не найден")
+    return result
+
+
+def _parse_filters(filters: str) -> dict:
+    """Разбирает общий JSON-параметр списка, экспорта и вариантов фильтров"""
+    values = json.loads(filters)
+    if not isinstance(values, dict):
+        raise CaseValidationError("filters", "Некорректные фильтры")
+    return values
 
 
 @router.get("/cases")
 async def list_cases(
     session: Session,
     user: CurrentUser,
+    response: Response,
     page: int = Query(1, ge=1),
     search: str = Query("", max_length=10, pattern=r"^[0-9]*$"),
     limit: int = Query(25, ge=1, le=100),
@@ -207,74 +100,16 @@ async def list_cases(
     filters: Annotated[str, Query(max_length=20000)] = "{}",
 ):
     """Показывает поездные случаи с поиском по отображаемому номеру случая"""
-    numbered = (
-        select(Case.id, func.row_number().over(order_by=Case.id).label("number"))
-        .where(Case.direction == "train")
-        .cte("train_numbered_cases")
-    )
-    stmt = (
-        select(Case, TrainCaseDetails, numbered.c.number, CaseStatusService.build_status_subquery("train"))
-        .join(TrainCaseDetails, TrainCaseDetails.case_id == Case.id)
-        .join(numbered, numbered.c.id == Case.id)
-    )
     try:
-        selected_filters = json.loads(filters)
-        if not isinstance(selected_filters, dict):
-            raise ValueError
-        stmt = apply_train_filters(stmt, selected_filters)
-    except (ValueError, TypeError):
-        raise HTTPException(422, "Некорректные фильтры")
-    if search.strip():
-        stmt = stmt.where(numbered.c.number == int(search))
-    total = await session.scalar(
-        select(func.count()).select_from(stmt.with_only_columns(Case.id).subquery())
-    )
-    rows = (
-        await session.execute(
-            stmt.options(*load_detail_relations())
-            .order_by(Case.id.asc() if sort_order == "asc" else Case.id.desc())
-            .offset((page - 1) * limit)
-            .limit(limit)
+        result = await TrainCaseService.list_cases(
+            session, user, _parse_filters(filters), page, limit, sort_order, search
         )
-    ).all()
-    rows = [(CaseStatusService.enrich_case_with_status_and_creator(case, status), extension, number)
-            for case, extension, number, status in rows]
-    wagon_ids = {i for _, extension, _ in rows for i in extension.wagon_node_ids}
-    names = dict(
-        (
-            await session.execute(
-                select(ProductPassportNode.id, ProductPassportNode.tree_name).where(
-                    ProductPassportNode.id.in_(wagon_ids)
-                )
-            )
-        ).all()
-    )
-    partner_ids = (
-        set((await session.scalars(UserAccessService.partner_ids(user.id))).all())
-        if user.role == "editor" and user.direction == "train"
-        else set()
-    )
-    await PassportCaseService.attach_replacements(
-        session, [case for case, _, _ in rows]
-    )
-    return dict(
-        items=[
-            TrainCaseService.serialize(
-                case,
-                extension,
-                user.role == "superadmin"
-                or (
-                    user.role == "editor"
-                    and user.direction == "train"
-                    and (case.user_id == user.id or case.user_id in partner_ids)
-                ),
-                names,
-                number,
-            )
-            for case, extension, number in rows
-        ],
-        total=total,
-    )
+    except (json.JSONDecodeError, CaseValidationError) as exc:
+        raise HTTPException(422, "Некорректные фильтры") from exc
+    for case in result["items"]:
+        case["owner_avatar_grant"] = case_avatar_grant(user, case["id"], case["user_id"])
+    response.headers["Cache-Control"] = "private, no-store"
+    return result
 
 
 @router.get("/case-numbers")
@@ -285,19 +120,7 @@ async def case_numbers(
     limit: int = Query(50, ge=1, le=100),
 ):
     """Возвращает отображаемые номера поездных случаев для общего выпадающего поиска"""
-    numbered = (
-        select(func.row_number().over(order_by=Case.id).label("number"))
-        .where(Case.direction == "train")
-        .subquery()
-    )
-    stmt = select(numbered.c.number)
-    if search:
-        stmt = stmt.where(
-            numbered.c.number.cast(String).startswith(search, autoescape=True)
-        ).order_by(numbered.c.number.asc())
-    else:
-        stmt = stmt.order_by(numbered.c.number.desc())
-    return list((await session.scalars(stmt.limit(limit))).all())
+    return await train_case_numbers(session, search, limit)
 
 
 # Экспорт поездных случаев
@@ -306,15 +129,13 @@ async def export_cases(
     session: Session,
     user: CurrentUser,
     filters: Annotated[str, Query(max_length=20000)] = "{}",
-    sort_order: Literal["asc", "desc"] = "desc",
     search: str = Query("", max_length=10, pattern=r"^[0-9]*$"),
 ):
-    """Скачивает поездной Excel по тем же фильтрам, что применены в списке"""
+    """Скачивает поездной Excel по фильтрам списка от старых случаев к новым"""
     try:
-        values = json.loads(filters)
-        if not isinstance(values, dict):
-            raise ValueError("Некорректные фильтры")
-        stream, filename = await export_train_cases(session, values, sort_order, search)
+        stream, filename = await export_train_cases(
+            session, _parse_filters(filters), search, user.id
+        )
     except (ValueError, TypeError) as error:
         raise HTTPException(
             404 if str(error) == "Нет данных для экспорта" else 422, str(error)
@@ -329,7 +150,9 @@ async def export_cases(
 @router.get("/cases/{case_id}")
 async def detail(case_id: int, session: Session, user: CurrentUser):
     """Открывает общую карточку с поездным расширением"""
-    return await TrainCaseService.get(session, case_id, user)
+    case = await TrainCaseService.get(session, case_id, user)
+    case["owner_avatar_grant"] = case_avatar_grant(user, case_id, case["user_id"])
+    return case
 
 
 @router.post("/cases", status_code=201)
@@ -340,49 +163,53 @@ async def create(data: TrainCaseInput, session: Session, user: CurrentUser):
 
 @router.put("/cases/{case_id}")
 async def update(
-    case_id: int, data: TrainCaseInput, session: Session, user: CurrentUser
+    case_id: Annotated[int, Path(gt=0)],
+    data: TrainCaseInput,
+    session: Session,
+    user: CurrentUser,
+    lease_token: Annotated[UUID | None, Header(alias="X-Case-Lease")] = None,
 ):
     """Сохраняет полный поездной случай независимо от открытой вкладки"""
-    return await save_case(session, data, user, case_id)
+    return await save_case(session, data, user, case_id, lease_token=lease_token)
 
 
 @router.post("/cases/{case_id}/lock")
-async def lock(case_id: int, session: Session, user: CurrentUser):
+async def lock(case_id: int, session: Session, user: CurrentUser, lease_token: LeaseHeader):
     """Использует существующую блокировку общей записи случая"""
     case = await TrainCaseService.get(session, case_id, user)
     if not case["can_edit"]:
         raise HTTPException(403, "Недостаточно прав")
     try:
-        await CaseService.lock_case(session, case_id, user.id)
+        await CaseLockService.lock_case(session, case_id, user.id, lease_token=lease_token)
     except ValueError as exc:
         raise HTTPException(423, str(exc)) from exc
     return await TrainCaseService.get(session, case_id, user)
 
 
 @router.post("/cases/{case_id}/heartbeat")
-async def heartbeat(case_id: int, session: Session, user: CurrentUser):
+async def heartbeat(case_id: int, session: Session, user: CurrentUser, lease_token: LeaseHeader):
     """Поддерживает блокировку только во время открытого редактирования"""
     case = await TrainCaseService.get(session, case_id, user)
     if not case["can_edit"]:
         raise HTTPException(403, "Недостаточно прав")
     try:
-        await CaseService.heartbeat_case(session, case_id, user.id)
+        await CaseLockService.heartbeat_case(session, case_id, user.id, lease_token=lease_token)
     except ValueError as exc:
         raise HTTPException(423, str(exc)) from exc
     return {"ok": True}
 
 
 @router.post("/cases/{case_id}/unlock")
-async def unlock(case_id: int, session: Session, user: CurrentUser):
+async def unlock(case_id: int, session: Session, user: CurrentUser, lease_token: LeaseHeader):
     """Снимает собственную блокировку при отмене или закрытии карточки"""
     await TrainCaseService.get(session, case_id, user)
-    return {"ok": await CaseService.unlock_case(session, case_id, user.id)}
+    return {"ok": await CaseLockService.unlock_case(session, case_id, user.id, lease_token=lease_token)}
 
 
-async def save_case(session, data, user, case_id=None):
+async def save_case(session, data, user, case_id=None, *, lease_token=None):
     """Преобразует нарушение ссылок справочников в понятную ошибку формы"""
     try:
-        return await TrainCaseService.save(session, data, user, case_id)
+        return await TrainCaseService.save(session, data, user, case_id, lease_token=lease_token)
     except CaseValidationError as exc:
         raise HTTPException(409 if exc.field == "revision" else 422, str(exc)) from exc
     except IntegrityError as exc:
@@ -395,6 +222,7 @@ async def save_case(session, data, user, case_id=None):
 @router.delete("/cases/{case_id}", status_code=204)
 async def delete_case(
     case_id: int,
+    expected_revision: Annotated[int, Query(ge=1)],
     session: Session,
     user_and_case: Annotated[tuple[User, Case | None], Depends(require_can_edit_case)],
 ):
@@ -402,7 +230,9 @@ async def delete_case(
     user, case = user_and_case
     if case is not None and case.direction != "train":
         raise HTTPException(404, "Поездной случай не найден")
-    await CaseService.delete_case(session, case_id, user.id, direction="train")
+    await CaseDeleteService.delete_case(
+        session, case_id, user.id, direction="train", expected_revision=expected_revision
+    )
 
 
 # Варианты фильтров поездных случаев
@@ -411,12 +241,30 @@ async def filter_options(
     session: Session,
     user: CurrentUser,
     filters: Annotated[str, Query(max_length=20000)] = "{}",
+    compact: bool = False,
 ):
     """Возвращает варианты поездных фильтров с учётом выбранных условий"""
     try:
-        values = json.loads(filters)
-        if not isinstance(values, dict):
-            raise ValueError
-        return await train_filter_options(session, values)
+        return await train_filter_options(session, _parse_filters(filters), user.id, compact=compact)
     except (ValueError, TypeError):
         raise HTTPException(422, "Некорректные фильтры")
+
+
+@router.get("/filter-suggestions", response_model=list[CaseFilterSuggestion])
+async def filter_suggestions(
+    session: Session,
+    user: CurrentUser,
+    field: Annotated[str, Query(min_length=1, max_length=50)],
+    q: Annotated[str, Query(max_length=100)],
+    filters: Annotated[str, Query(max_length=20000)] = "{}",
+):
+    """Ищет до двадцати точных значений поездного фильтра по части строки"""
+    if user.restricted_access:
+        raise HTTPException(403, "Недостаточно прав")
+    query = q.strip()
+    if len(query) < 2:
+        raise HTTPException(422, "Введите не менее двух символов")
+    try:
+        return await train_filter_suggestions(session, field, query, _parse_filters(filters), user.id)
+    except (ValueError, TypeError) as error:
+        raise HTTPException(422, "Некорректное поле или фильтры") from error

@@ -1,4 +1,5 @@
-import { SHARED_LABELS } from "../../constants/labels";
+import { AnimatedCollapse } from "../common/AnimatedCollapse";
+import { ACTION_LABELS, PASSPORT_LABELS, REPAIR_FIELDS_LABELS, SEARCH_LABELS, SHARED_LABELS } from "../../constants/labels";
 import { useMemo, useState } from "react";
 import {
   Box,
@@ -24,11 +25,11 @@ const DETAIL_FIELDS = [
   ["article", "Артикул"],
   ["designation", "Обозначение"],
   ["serial_number", "Заводской номер"],
-  ["manufacture_date", "Дата изготовления"],
+  ["manufacture_date", REPAIR_FIELDS_LABELS.manufacture_date],
   ["commissioned_at", "Дата ввода в эксплуатацию"],
   ["install_date", "Дата установки"],
   ["manufacturer", "Изготовитель"],
-  ["supplier", "Поставщик"],
+  ["supplier", REPAIR_FIELDS_LABELS.supplier],
 ];
 
 const DATE_FIELDS = new Set([
@@ -263,6 +264,7 @@ export function PassportTree({ passport }) {
               if (hasChildren) toggleNode(node.id);
             }}
             className="flex h-5 w-5 shrink-0 items-center justify-center"
+            aria-expanded={hasChildren ? isExpanded : undefined}
             aria-label={isExpanded ? "Свернуть узел" : "Развернуть узел"}
           >
             {hasChildren ? (
@@ -281,42 +283,44 @@ export function PassportTree({ passport }) {
             {node.has_history ? " *" : ""}
           </span>
           {node.serial_number && (
-            <span className="shrink-0 rounded-md bg-white px-2 py-0.5 text-[10px] font-black text-black shadow-sm">
+            <span className="shrink-0 rounded-md bg-white px-2 py-0.5 text-[11px] font-bold text-black shadow-sm">
               № {node.serial_number}
             </span>
           )}
         </div>
-        {hasChildren &&
-          isExpanded &&
-          children.map((child) => renderNode(child, depth + 1))}
+        {hasChildren && (
+          <AnimatedCollapse open={isExpanded}>
+            {() => children.map((child) => renderNode(child, depth + 1))}
+          </AnimatedCollapse>
+        )}
       </div>
     );
   };
 
   return (
     <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(320px,0.6fr)]">
-      <section className="flex min-h-[420px] flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+      <section className="flex min-h-105 flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-5 py-4">
           <div className="flex items-center gap-3">
-            <h2 className="text-base font-black text-slate-900">
+            <h2 className="text-base font-bold text-slate-900">
               Состав паспорта
             </h2>
             <button
               type="button"
               onClick={toggleAllNodes}
               aria-label={
-                allExpanded ? "Свернуть весь паспорт" : "Раскрыть весь паспорт"
+                allExpanded ? PASSPORT_LABELS.collapseAll : PASSPORT_LABELS.expandAll
               }
               title={
-                allExpanded ? "Свернуть весь паспорт" : "Раскрыть весь паспорт"
+                allExpanded ? PASSPORT_LABELS.collapseAll : PASSPORT_LABELS.expandAll
               }
               aria-expanded={allExpanded}
-              className={`flex h-[27px] w-[27px] shrink-0 items-center justify-center rounded-lg border shadow-sm transition-colors ${allExpanded ? "border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200" : "border-indigo-200 bg-indigo-50 text-indigo-600 hover:bg-indigo-100"}`}
+              className={`flex h-6.75 w-6.75 shrink-0 items-center justify-center rounded-lg border shadow-sm transition-colors ${allExpanded ? "border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200" : "border-indigo-200 bg-indigo-50 text-indigo-600 hover:bg-indigo-100"}`}
             >
               {allExpanded ? (
-                <Minus className="h-[17px] w-[17px]" />
+                <Minus className="h-4.25 w-4.25" />
               ) : (
-                <Plus className="h-[17px] w-[17px]" />
+                <Plus className="h-4.25 w-4.25" />
               )}
             </button>
           </div>
@@ -336,20 +340,13 @@ export function PassportTree({ passport }) {
                 <div className="w-64 max-w-full">
                   <MultiSelectField
                     label="Заводские номера"
-                    placeholder="Все номера"
+                    placeholder={SEARCH_LABELS.allNumbers}
                     options={numberOptions}
                     selectedValues={numberIds}
                     onChange={setNumberIds}
                     allowClear
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={applySearch}
-                  className="h-[38px] rounded-lg bg-indigo-600 px-3 text-xs font-bold text-white hover:bg-indigo-700"
-                >
-                  Применить
-                </button>
               </>
             ) : (
               <button
@@ -366,10 +363,17 @@ export function PassportTree({ passport }) {
                 <>
                   <button
                     type="button"
+                    onClick={applySearch}
+                    className="flex items-center rounded-lg border border-indigo-600 bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
+                  >
+                    {ACTION_LABELS.apply}
+                  </button>
+                  <button
+                    type="button"
                     onClick={resetSearch}
                     className="flex items-center rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
                   >
-                    Сбросить
+                    {ACTION_LABELS.reset}
                   </button>
                   <button
                     type="button"
@@ -396,7 +400,7 @@ export function PassportTree({ passport }) {
                 )}
                 {exporting ? "Создание файла…" : "Скачать Excel"}
               </button>
-              <div className="rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-black text-indigo-600">
+              <div className="rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-600">
                 {passport.train_model_name || passport.locomotive_model_name} №
                 {passport.product_number}
               </div>
@@ -427,7 +431,7 @@ export function PassportTree({ passport }) {
               <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
                 <Wrench className="h-5 w-5" />
               </div>
-              <h2 className="text-base font-black text-slate-900">
+              <h2 className="text-base font-bold text-slate-900">
                 {selectedNode.tree_name}
               </h2>
             </div>
@@ -457,7 +461,7 @@ export function PassportTree({ passport }) {
                       {label}
                     </dt>
                     <dd
-                      className={`mt-0.5 text-sm font-semibold break-words ${missingSupplier ? "text-amber-700" : "text-slate-800"}`}
+                      className={`mt-0.5 text-sm font-semibold wrap-break-word ${missingSupplier ? "text-amber-700" : "text-slate-800"}`}
                     >
                       {formattedValue}
                     </dd>

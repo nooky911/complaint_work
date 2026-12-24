@@ -1,8 +1,11 @@
+import json
+from typing import Literal
 from pydantic import BaseModel
 from pydantic import Field
 from datetime import date
 
-from myapp.schemas.references import AuxiliaryItem, RepairTypeItem
+from myapp.schemas.case_tasks import CaseTaskFilters
+from myapp.schemas.references import AuxiliaryItem, CaseFilterSuggestion, RepairTypeItem
 
 
 class FilterOptionsResponse(BaseModel):
@@ -26,6 +29,7 @@ class FilterOptionsResponse(BaseModel):
     component_serial_numbers_new: list[str] = Field(default_factory=list)
     element_serial_numbers_new: list[str] = Field(default_factory=list)
     statuses: list[str] = Field(default_factory=list)
+    task_statuses: list[str] = Field(default_factory=list)
     notification_summaries: list[AuxiliaryItem] = Field(default_factory=list)
     response_summaries: list[AuxiliaryItem] = Field(default_factory=list)
     decision_summaries: list[AuxiliaryItem] = Field(default_factory=list)
@@ -59,12 +63,27 @@ class FilterOptionsResponse(BaseModel):
     ttn_from_supplier_dates: list[date] = Field(default_factory=list)
 
 
-class CaseFilterParams(BaseModel):
+class CompactFilterOptionsResponse(FilterOptionsResponse):
+    """Короткая выдача с подписями уже выбранных значений для старых фильтров"""
+
+    selected_labels: dict[str, list[CaseFilterSuggestion]] = Field(default_factory=dict)
+    responsible_users: list[AuxiliaryItem] = Field(default_factory=list)
+
+
+class CaseFilterParams(CaseTaskFilters):
     """Параметры фильтрации: ПО ВСЕМ ПОЛЯМ (кроме кол-ва и дат пр-ва оборудования)"""
 
-    skip: int = 0
-    limit: int = 50
+    on_control: bool = False
+    my_team_only: bool = False
+    my_responsibility: bool = False
+    profile_owners: list[int] | None = None
+    profile_teams: list[int] | None = None
+    last_editor_id: list[int] | None = None
+    skip: int = Field(default=0, ge=0)
+    limit: int = Field(default=50, ge=1, le=100)
+    case_id: int | None = Field(default=None, gt=0)
     display_number: int | None = Field(default=None, ge=1)
+    link_search: str = Field(default="", max_length=100)
 
     # Поля, для которых включён вариант «(Пустые)»
     empty_fields: list[str] = Field(default_factory=list)
@@ -100,6 +119,7 @@ class CaseFilterParams(BaseModel):
     notes: list[str] | None = None
 
     # Статус
+    case_stat: Literal["in_progress", "awaiting_research", "completed", "overdue"] | None = None
     status: list[str] | None = None
 
     # --- WARRANTY WORK (Документация) ---
@@ -137,3 +157,30 @@ class CaseFilterParams(BaseModel):
 
     to_supplier_provider_id: list[int] | None = None
     from_supplier_provider_id: list[int] | None = None
+
+    @classmethod
+    def from_suggestion_draft(cls, filters: str, field: str):
+        """Приводит черновик панели к обычным условиям, кроме запрашиваемого поля"""
+        raw = json.loads(filters)
+        if not isinstance(raw, dict):
+            raise ValueError("Ожидался объект фильтров")
+        empty_fields = raw.pop("empty_fields", [])
+        if not isinstance(empty_fields, list) or not all(isinstance(item, str) for item in empty_fields):
+            raise ValueError("Некорректные пустые поля")
+        values = {}
+        for key, value in raw.items():
+            if key == field or value is None or value == "":
+                continue
+            if isinstance(value, list):
+                if "__empty__" in value:
+                    empty_fields.append(key)
+                value = [item for item in value if item not in (None, "", "__empty__")]
+            values[key] = value
+        values["empty_fields"] = list(dict.fromkeys(key for key in empty_fields if key != field))
+        return cls.model_validate(values)
+
+
+class FilterOptionsParams(CaseFilterParams):
+    """Параметры динамической панели; старым клиентам остаются все справочники"""
+
+    compact: bool = False

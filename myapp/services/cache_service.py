@@ -51,12 +51,6 @@ class SimpleCache:
         if self.clear not in callbacks:
             callbacks.append(self.clear)
 
-    async def delete(self, key: str):
-        """Удалить конкретный ключ из кэша"""
-        async with self._lock:
-            if key in self._cache:
-                del self._cache[key]
-
 
 # Глобальный экземпляр кеша
 cache = SimpleCache()

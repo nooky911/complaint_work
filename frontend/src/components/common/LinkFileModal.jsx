@@ -1,9 +1,11 @@
+import { ACTION_LABELS, DOCUMENT_LABELS, SEARCH_LABELS } from "../../constants/labels";
 import { useState } from "react";
 import { useLocation } from "react-router-dom";
 import { createPortal } from "react-dom";
 import { Search, X, Link as LinkIcon, FileText } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { fileApi } from "../../api/files";
+import { attachmentKey, fileApi } from "../../api/files";
+import { formatApiError } from "../../utils/formatters";
 import { useDebouncedValue } from "../../hooks/useDebounce";
 import { getFileIcon } from "../../utils/fileUtils";
 import { ErrorToast } from "../Toast/ErrorToast";
@@ -20,6 +22,7 @@ export const LinkFileModal = ({
   const location = useLocation();
   const direction = location.pathname.startsWith("/train") ? "train" : "loco";
   const [searchTerm, setSearchTerm] = useState("");
+  const [isProcessing, setIsProcessing] = useState(false);
   const debouncedSearch = useDebouncedValue(searchTerm, 400);
   const [toastConfig, setToastConfig] = useState({
     show: false,
@@ -29,15 +32,26 @@ export const LinkFileModal = ({
   });
 
   // Поисков файлов при открытом окне
-  const { data: files = [], isLoading } = useQuery({
-    queryKey: ["searchFiles", direction, category, relatedField, debouncedSearch],
+  const { data: files = [], isLoading, isError } = useQuery({
+    queryKey: [
+      "searchFiles",
+      direction,
+      category,
+      relatedField,
+      debouncedSearch,
+    ],
     queryFn: async () => {
       if (
         category === "warranty" &&
         (relatedField === "notification" || relatedField === "re_notification")
       ) {
         const [notifFiles, reNotifFiles] = await Promise.all([
-          fileApi.searchUniqueFiles(category, "notification", debouncedSearch, direction),
+          fileApi.searchUniqueFiles(
+            category,
+            "notification",
+            debouncedSearch,
+            direction,
+          ),
           fileApi.searchUniqueFiles(
             category,
             "re_notification",
@@ -46,52 +60,59 @@ export const LinkFileModal = ({
           ),
         ]);
 
-        const combined = [...notifFiles, ...reNotifFiles];
-
-        const uniqueMap = new Map();
-        combined.forEach((f) => uniqueMap.set(f.id, f));
-        return Array.from(uniqueMap.values());
+        return [...notifFiles, ...reNotifFiles];
       }
 
-      return fileApi.searchUniqueFiles(category, relatedField, debouncedSearch, direction);
+      return fileApi.searchUniqueFiles(
+        category,
+        relatedField,
+        debouncedSearch,
+        direction,
+      );
     },
     enabled: isOpen,
     staleTime: 0,
     gcTime: 0,
   });
 
-  const otherCasesFiles = files.filter((f) => f.case_id !== currentCaseId);
-
-  const uniqueFilesMap = new Map();
-  otherCasesFiles.forEach((file) => {
-    if (!uniqueFilesMap.has(file.original_name)) {
-      uniqueFilesMap.set(file.original_name, file);
+  const uniqueFiles = new Map();
+  for (const file of files) {
+    if (file.case_id !== currentCaseId || file.related_field !== relatedField) {
+      uniqueFiles.set(attachmentKey(file), file);
     }
-  });
+  }
+  const filteredFiles = Array.from(uniqueFiles.values());
 
-  const filteredFiles = Array.from(uniqueFilesMap.values());
-
-  const handleSelectFile = (file) => {
+  const handleSelectFile = async (file) => {
+    if (isProcessing) return;
     const isAlreadyAttached = currentFiles.some(
-      (cf) =>
-        cf.id === file.id ||
-        cf.existingFileId === file.id ||
-        cf.original_name === file.original_name ||
-        cf.name === file.original_name,
+      (current) => attachmentKey(current) === attachmentKey(file),
     );
 
     if (isAlreadyAttached) {
       setToastConfig({
         show: true,
-        title: "Уже прикреплено",
+        title: DOCUMENT_LABELS.alreadyAttached,
         message: "Этот файл уже добавлен к текущему случаю.",
         type: "warning",
       });
       return;
     }
 
-    onSelect(file.id, file);
-    onClose();
+    setIsProcessing(true);
+    try {
+      await onSelect(file.id, file);
+      onClose();
+    } catch (error) {
+      setToastConfig({
+        show: true,
+        title: "Ошибка",
+        message: formatApiError(error, "Не удалось прикрепить документ."),
+        type: "error",
+      });
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   if (!isOpen) return null;
@@ -106,7 +127,7 @@ export const LinkFileModal = ({
         type={toastConfig.type}
       />
 
-      <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+      <div className="fixed inset-0 z-70 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
         <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
           {/* Шапка модалки */}
           <div className="flex items-center justify-between border-b border-gray-200 bg-slate-50 px-6 py-4">
@@ -118,6 +139,7 @@ export const LinkFileModal = ({
             </div>
             <button
               onClick={onClose}
+              disabled={isProcessing}
               className="rounded-full p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
             >
               <X className="h-5 w-5" />
@@ -144,10 +166,12 @@ export const LinkFileModal = ({
               <div className="flex h-32 items-center justify-center">
                 <div className="h-6 w-6 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent"></div>
               </div>
+            ) : isError ? (
+              <p role="alert" className="p-4 text-sm text-red-600">Не удалось загрузить документы.</p>
             ) : filteredFiles.length === 0 ? (
               <div className="flex h-32 flex-col items-center justify-center text-slate-400">
                 <FileText className="mb-2 h-8 w-8 opacity-50" />
-                <p className="text-sm">Ничего не найдено</p>
+                <p className="text-sm">{SEARCH_LABELS.empty}</p>
               </div>
             ) : (
               <div className="space-y-2">
@@ -164,9 +188,10 @@ export const LinkFileModal = ({
                     </div>
                     <button
                       onClick={() => handleSelectFile(file)}
+                      disabled={isProcessing}
                       className="ml-4 shrink-0 rounded-md bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700 transition-colors hover:bg-indigo-100"
                     >
-                      Выбрать
+                      {ACTION_LABELS.select}
                     </button>
                   </div>
                 ))}

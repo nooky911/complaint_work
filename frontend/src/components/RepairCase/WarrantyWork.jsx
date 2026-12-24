@@ -6,9 +6,9 @@ import {
   DatePickerField,
   EditableField,
 } from "../inputs/index.jsx";
-import { REPAIR_FIELDS_LABELS, BLOCK_TITLES } from "../../constants/labels";
+import { BLOCK_TITLES, DOCUMENT_LABELS, REPAIR_FIELDS_LABELS } from "../../constants/labels";
 import { Tooltip } from "../../utils/Tooltip";
-import { CompactWarrantyFiles } from "./CompactWarrantyFiles";
+import { BaseCompactFiles } from "./BaseCompactFiles";
 import { WarrantyDocumentField } from "../../types/warranty";
 import { useUnifiedFileManagement } from "../../hooks/useUnifiedFileManagement";
 import { ColorBlock } from "../shared/ColorBlock";
@@ -24,6 +24,7 @@ function FileRow({
   summaryLabelId,
   summaryOptions,
   isEditing,
+  showError = false,
   isMissing,
   onFieldChange,
   onlyLeft = false,
@@ -62,6 +63,7 @@ function FileRow({
           </div>
           <div className="w-36 shrink-0">
             <DatePickerField
+              showError={showError}
               value={date}
               isEditing={true}
               onChange={(val) => onFieldChange(dateKey, val)}
@@ -70,17 +72,25 @@ function FileRow({
         </div>
       ) : (
         <div
-          className={`flex h-[38px] items-center rounded-lg border px-3 text-sm font-medium transition-all ${
-            isMissing
-              ? "border border-gray-300 bg-gray-50 text-gray-900 shadow-sm"
-              : "border-gray-300 bg-gray-50 text-gray-900 shadow-sm"
-          }`}
+          className={`flex h-9.5 items-center rounded-lg border px-3 text-sm font-medium transition-all border-gray-300 bg-white text-gray-900 shadow-sm`}
         >
           <span className="whitespace-nowrap">
             {isMissing ? "—" : `${num} от ${formatDate(date)}`}
           </span>
         </div>
       )}
+    </div>
+  );
+
+  const files = caseId && relatedField && (
+    <div className="mt-2">
+      <BaseCompactFiles
+        category="warranty"
+        caseId={caseId}
+        isEditing={isEditing}
+        relatedField={relatedField}
+        onFilesUploaded={onFilesUploaded}
+      />
     </div>
   );
 
@@ -109,12 +119,10 @@ function FileRow({
           </div>
         ) : (
           <div
-            className={`flex h-[38px] items-center overflow-hidden rounded-lg border px-3 text-sm transition-all ${
+            className={`flex h-9.5 items-center overflow-hidden rounded-lg border px-3 text-sm transition-all ${
               isEditing && isAutoSummary
                 ? "border-gray-200 bg-white font-bold text-slate-900 shadow-sm"
-                : displaySummary === "—"
-                  ? "border border-gray-300 bg-gray-50 font-medium text-gray-900 shadow-sm"
-                  : "border-gray-300 bg-gray-50 font-medium text-gray-900 shadow-sm"
+                : "border-gray-300 bg-white font-medium text-gray-900 shadow-sm"
             }`}
           >
             <span className="block w-full truncate">{displaySummary}</span>
@@ -122,17 +130,7 @@ function FileRow({
         )}
       </Tooltip>
 
-      {/* Файлы */}
-      {caseId && relatedField && (
-        <div className="mt-2">
-          <CompactWarrantyFiles
-            caseId={caseId}
-            isEditing={isEditing}
-            relatedField={relatedField}
-            onFilesUploaded={onFilesUploaded}
-          />
-        </div>
-      )}
+      {onlyRight && files}
     </div>
   );
 
@@ -141,64 +139,19 @@ function FileRow({
 
   return (
     <div className="space-y-1">
-      <div className="grid min-w-0 grid-cols-1 items-end gap-4 md:grid-cols-[minmax(215px,_max-content)_1fr]">
+      <div className="grid min-w-0 grid-cols-1 items-end gap-4 md:grid-cols-[minmax(215px,max-content)_1fr]">
         {LeftPart}
-        <div className="flex w-full min-w-0 flex-col">
-          <label className="mb-1 ml-1 block text-xs font-bold tracking-wider text-gray-500 uppercase antialiased">
-            {summaryLabel || "Содержание"}
-          </label>
-          <Tooltip
-            text={
-              summaryTooltipText && summaryTooltipText !== "—"
-                ? summaryTooltipText
-                : null
-            }
-          >
-            {isEditing && !isAutoSummary && summaryLabelId ? (
-              <div className="w-full">
-                <SelectField
-                  label={null}
-                  value={summary}
-                  options={summaryOptions}
-                  isEditing={true}
-                  onChange={(value) => onFieldChange(summaryLabelId, value)}
-                  placeholder="—"
-                />
-              </div>
-            ) : (
-              <div
-                className={`flex h-[38px] items-center overflow-hidden rounded-lg border px-3 text-sm transition-all ${
-                  isEditing && isAutoSummary
-                    ? "border-gray-200 bg-white font-bold text-slate-900 shadow-sm"
-                    : displaySummary === "—"
-                      ? "border border-gray-300 bg-gray-50 font-medium text-gray-900 shadow-sm"
-                      : "border-gray-300 bg-gray-50 font-medium text-gray-900 shadow-sm"
-                }`}
-              >
-                <span className="block w-full truncate">{displaySummary}</span>
-              </div>
-            )}
-          </Tooltip>
-        </div>
+        {RightPart}
       </div>
 
-      {/* Бар файлов под строкой */}
-      {caseId && relatedField && (
-        <div className="mt-2">
-          <CompactWarrantyFiles
-            caseId={caseId}
-            isEditing={isEditing}
-            relatedField={relatedField}
-            onFilesUploaded={onFilesUploaded}
-          />
-        </div>
-      )}
+      {files}
     </div>
   );
 }
 
 export const WarrantyWork = ({
   isEditing,
+  showError = false,
   currentData,
   repairCase,
   updateWarrantyField,
@@ -211,10 +164,21 @@ export const WarrantyWork = ({
   if (train) {
     references = {
       ...references,
-      notification_summaries: (references?.notification_summaries || []).filter((item) =>
-        ["Командировать представителя", "Командировать представителя в депо", "Не требуется", "Негарантийный (по сроку)"].includes(item.name)),
-      response_summaries: (references?.response_summaries || []).filter((item) => ![5, 12, 14].includes(item.id)),
-      decision_summaries: (references?.decision_summaries || []).filter((item) => ![2, 10].includes(item.id)),
+      notification_summaries: (references?.notification_summaries || []).filter(
+        (item) =>
+          [
+            "Командировать представителя",
+            "Командировать представителя в депо",
+            "Не требуется",
+            "Негарантийный (по сроку)",
+          ].includes(item.name),
+      ),
+      response_summaries: (references?.response_summaries || []).filter(
+        (item) => ![5, 12, 14].includes(item.id),
+      ),
+      decision_summaries: (references?.decision_summaries || []).filter(
+        (item) => ![2, 10].includes(item.id),
+      ),
     };
   }
   const sourceData = isEditing
@@ -237,11 +201,10 @@ export const WarrantyWork = ({
   }
 
   // Получаем все warranty-файлы для проверки количества
-  const { files: allWarrantyFiles } = useUnifiedFileManagement(
+  const { files: allWarrantyFiles, downloadArchive } = useUnifiedFileManagement(
     user?.restricted_access ? null : caseId,
     {
       category: "warranty",
-      useReactQuery: true,
     },
   );
 
@@ -307,12 +270,14 @@ export const WarrantyWork = ({
     <div className="space-y-3">
       {/* Блок: Уведомление */}
       <ColorBlock
+        joinedHeader
         blockTitle={BLOCK_TITLES.warranty_notification}
         blockIcon={<Bell className="h-4 w-4 text-[#6766ca]" />}
         blockColor="blue"
       >
         <FileRow
-          label="№ и дата ув-ия"
+          showError={showError}
+          label={DOCUMENT_LABELS.notificationNumberDate}
           num={data?.notification_number}
           date={data?.notification_date}
           numKey="notification_number"
@@ -337,11 +302,13 @@ export const WarrantyWork = ({
       {/* Блок: Повторное уведомление */}
       {!train && (
         <ColorBlock
+          joinedHeader
           blockTitle={BLOCK_TITLES.warranty_re_notification}
           blockIcon={<Bell className="h-4 w-4 text-[#16a34a]" />}
           blockColor="green"
         >
           <FileRow
+            showError={showError}
             label="№ и дата повт. ув-ия"
             num={data?.re_notification_number}
             date={data?.re_notification_date}
@@ -362,11 +329,13 @@ export const WarrantyWork = ({
 
       {/* Блок: Ответ поставщика */}
       <ColorBlock
+        joinedHeader
         blockTitle={BLOCK_TITLES.warranty_supplier_response}
         blockIcon={<MessageSquare className="h-4 w-4 text-[#ea580c]" />}
         blockColor="orange"
       >
         <FileRow
+          showError={showError}
           label="№ и дата ответа"
           num={data?.response_letter_number}
           date={data?.response_letter_date}
@@ -391,14 +360,16 @@ export const WarrantyWork = ({
 
       {/* Блок: Рекламационный акт / АВР */}
       <ColorBlock
+        joinedHeader
         blockTitle={BLOCK_TITLES.warranty_claim_act_avr}
         blockIcon={<FileText className="h-4 w-4 text-[#9333ea]" />}
         blockColor="purple"
       >
         <div className="space-y-1">
-          <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-[minmax(215px,_max-content)_1fr]">
+          <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-[minmax(215px,max-content)_1fr]">
             <div className="flex min-w-0 flex-col gap-3">
               <FileRow
+                showError={showError}
                 label="№ и дата РА"
                 num={data?.claim_act_number}
                 date={data?.claim_act_date}
@@ -410,6 +381,7 @@ export const WarrantyWork = ({
                 isMissing={!data?.claim_act_number}
               />
               <FileRow
+                showError={showError}
                 label="№ и дата АВР"
                 num={data?.work_completion_act_number}
                 date={data?.work_completion_act_date}
@@ -423,7 +395,7 @@ export const WarrantyWork = ({
             </div>
             <div className="flex w-full min-w-0 flex-col justify-center">
               <FileRow
-                label="Краткое содержание"
+                showError={showError}
                 summary={
                   isEditing ? data?.decision_summary_id : decisionFullText
                 }
@@ -443,7 +415,8 @@ export const WarrantyWork = ({
           {/* Файлы РА */}
           {caseId && (
             <div className="mt-2">
-              <CompactWarrantyFiles
+              <BaseCompactFiles
+                category="warranty"
                 caseId={caseId}
                 isEditing={isEditing}
                 relatedField={WarrantyDocumentField.claim_act}
@@ -457,6 +430,7 @@ export const WarrantyWork = ({
       {/* Блок: Акт исследования */}
       {!train && (
         <ColorBlock
+          joinedHeader
           blockTitle={BLOCK_TITLES.warranty_research_act}
           blockIcon={<Search className="h-4 w-4 text-[#ca8a04]" />}
           blockColor="yellow"
@@ -465,7 +439,7 @@ export const WarrantyWork = ({
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="flex min-w-0 flex-col">
                 <label className="mb-1 ml-1 block text-xs font-bold tracking-wider text-gray-500 uppercase antialiased">
-                  Статус по результатам исследования
+                  {DOCUMENT_LABELS.researchStatus}
                 </label>
                 {isEditing ? (
                   <SelectField
@@ -478,11 +452,7 @@ export const WarrantyWork = ({
                   />
                 ) : (
                   <div
-                    className={`flex h-[38px] items-center rounded-lg border px-3 text-sm font-medium transition-all ${
-                      data?.research_status_id
-                        ? "border border-gray-300 bg-gray-50 text-gray-900 shadow-sm"
-                        : "border border-gray-300 bg-gray-50 text-gray-900 shadow-sm"
-                    }`}
+                    className={`flex h-9.5 items-center rounded-lg border px-3 text-sm font-medium transition-all border-gray-300 bg-white text-gray-900 shadow-sm`}
                   >
                     <span className="truncate">
                       {getText(data?.research_status) || "—"}
@@ -497,7 +467,7 @@ export const WarrantyWork = ({
                     isReasonDisabled ? "text-gray-400" : "text-gray-500"
                   }`}
                 >
-                  Причина
+                  {DOCUMENT_LABELS.researchReason}
                 </label>
                 {isEditing ? (
                   <div
@@ -519,11 +489,7 @@ export const WarrantyWork = ({
                   </div>
                 ) : (
                   <div
-                    className={`flex h-[38px] items-center rounded-lg border px-3 text-sm font-medium transition-all ${
-                      data?.investigation_reason_id
-                        ? "border border-gray-300 bg-gray-50 text-gray-900 shadow-sm"
-                        : "border border-gray-300 bg-gray-50 text-gray-900 shadow-sm"
-                    }`}
+                    className={`flex h-9.5 items-center rounded-lg border px-3 text-sm font-medium transition-all border-gray-300 bg-white text-gray-900 shadow-sm`}
                   >
                     <span className="truncate">
                       {getText(data?.investigation_reason) || "—"}
@@ -548,11 +514,7 @@ export const WarrantyWork = ({
                 />
               ) : (
                 <div
-                  className={`flex h-[38px] items-center rounded-lg border px-3 text-sm font-medium transition-all ${
-                    data?.research_document
-                      ? "border border-gray-300 bg-gray-50 text-gray-900 shadow-sm"
-                      : "border border-gray-300 bg-gray-50 text-gray-900 shadow-sm"
-                  }`}
+                  className={`flex h-9.5 items-center rounded-lg border px-3 text-sm font-medium transition-all border-gray-300 bg-white text-gray-900 shadow-sm`}
                 >
                   <span className="truncate">
                     {data?.research_document || "—"}
@@ -563,7 +525,8 @@ export const WarrantyWork = ({
               {/* Файлы акта исследования */}
               {caseId && (
                 <div className="mt-0">
-                  <CompactWarrantyFiles
+                  <BaseCompactFiles
+                    category="warranty"
                     caseId={caseId}
                     isEditing={isEditing}
                     relatedField={WarrantyDocumentField.research_document}
@@ -583,11 +546,7 @@ export const WarrantyWork = ({
         allWarrantyFiles.length > 1 && (
           <div className="mt-3 flex justify-end">
             <button
-              onClick={() => {
-                import("../../api/files").then(({ fileApi }) => {
-                  fileApi.downloadArchive(caseId, "warranty");
-                });
-              }}
+              onClick={downloadArchive}
               className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-600 shadow-sm transition-all hover:border-indigo-300 hover:text-indigo-600 active:scale-95"
             >
               <Archive className="h-3.5 w-3.5" /> СКАЧАТЬ ВСЕ ФАЙЛЫ

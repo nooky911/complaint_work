@@ -1,4 +1,17 @@
 @import "tailwindcss";
+
+@font-face {
+  font-family: "Onest";
+  src: url("./assets/fonts/onest.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+.header-brand-title {
+  font-family: "Onest", system-ui, sans-serif;
+}
+
 :root {
   font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
   line-height: 1.5;
@@ -12,4 +25,70 @@ body {
 
 body {
   overflow: hidden;
+}
+
+
+.card-header {
+  background: #245BC5;
+}
+
+.animated-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 180ms ease, opacity 150ms ease;
+}
+
+.animated-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.animated-collapse-content {
+  min-height: 0;
+  overflow: clip;
+}
+
+.animated-collapse[data-open="true"] > .animated-collapse-content {
+  animation: reveal-collapse-overflow 180ms step-end forwards;
+}
+
+@keyframes reveal-collapse-overflow {
+  to { overflow: visible; }
+}
+
+@starting-style {
+  .animated-collapse[data-open="true"] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animated-collapse {
+    transition: none;
+  }
+
+  .animated-collapse[data-open="true"] > .animated-collapse-content {
+    animation: none;
+    overflow: visible;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dropdown-reveal {
+    transition: opacity 180ms ease-out, translate 180ms ease-out;
+  }
+
+  .dropdown-reveal[data-open="false"] {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+
+  @starting-style {
+    .dropdown-reveal[data-open="true"] {
+      opacity: 0;
+      translate: 0 -6px;
+    }
+  }
 }

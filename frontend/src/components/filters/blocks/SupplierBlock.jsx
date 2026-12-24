@@ -1,12 +1,12 @@
-import { MultiSelectField } from "../../inputs/index.jsx";
+import { FilterSearchField } from "../FilterSearchField";
 
-export const SupplierBlock = ({ filters, options, updateFilter }) => {
+export const SupplierBlock = ({ options }) => {
   return (
-    <MultiSelectField
+    <FilterSearchField
+      ariaLabel="Поставщик оборудования"
       allowEmpty
-      selectedValues={filters.supplier_id}
+      field="supplier_id"
       options={options?.suppliers}
-      onChange={(v) => updateFilter("supplier_id", v)}
       placeholder="Все поставщики"
     />
   );

@@ -17,6 +17,7 @@ from fastapi import (
 from fastapi.responses import StreamingResponse, FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myapp.api.v1.endpoints.omega import OmegaDownloadPath
 from myapp.models.product_passports import ProductPassport
 from myapp.auth.dependencies import (
     require_editor_or_superadmin,
@@ -37,23 +38,24 @@ from myapp.schemas.omega.product_passports import (
     SelectivePassportRequest,
 )
 from myapp.services import CaseValidationError
-from myapp.services.omega_services.passport_history_service import (
+from myapp.services.passports.passport_history_service import (
     PassportHistoryService,
 )
-from myapp.services.omega_services.passport_file_service import PassportFileService
-from myapp.services.omega_services.passport_replacement_service import (
+from myapp.services.passports.passport_file_service import PassportFileService
+from myapp.services.storage_service import StoredFileSizeMismatch
+from myapp.services.passports.passport_replacement_service import (
     PassportReplacementService,
 )
-from myapp.services.omega_services.passport_position_service import (
+from myapp.services.passports.passport_position_service import (
     PassportPositionService,
 )
-from myapp.services.omega_services.product_passport_export_service import (
+from myapp.services.passports.product_passport_export_service import (
     ProductPassportExportService,
 )
-from myapp.services.omega_services.product_passport_service import (
+from myapp.services.passports.product_passport_service import (
     ProductPassportService,
 )
-from myapp.services.omega_services.product_passport_scheduler import (
+from myapp.services.passports.product_passport_scheduler import (
     PassportSyncBusyError,
     import_selective_passport,
     manual_passport_sync_status,
@@ -73,7 +75,7 @@ async def _check_passport_editor(session, passport_id, actor):
     if passport is None:
         raise HTTPException(404, "Паспорт не найден")
     direction = "train" if passport.train_model_id is not None else "loco"
-    if actor.role != "superadmin" and actor.direction != direction:
+    if actor.role != "superadmin" and actor.direction not in (direction, "both"):
         raise HTTPException(403, "Изменять паспорт другого направления нельзя")
 
 
@@ -85,6 +87,8 @@ async def _passport_file_result(operation):
         raise HTTPException(404, str(exc)) from exc
     except CaseValidationError as exc:
         raise HTTPException(409 if exc.field == "revision" else 422, str(exc)) from exc
+    except StoredFileSizeMismatch as exc:
+        raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except ConnectionError as exc:
@@ -260,6 +264,21 @@ async def export_product_passport(
     )
 
 
+@router.get("/{passport_id}/composition-token")
+async def passport_composition_token(
+    passport_id: Annotated[int, Path(ge=1)],
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    _user: Annotated[User, Depends(require_viewer_or_higher)],
+) -> str:
+    """Возвращает отпечаток текущего состава для проверки после переподключения"""
+    token = await ProductPassportService.composition_token(session, passport_id)
+    if token is None:
+        raise HTTPException(404, "Паспорт не найден")
+    response.headers["Cache-Control"] = "private, no-store"
+    return token
+
+
 @router.get("/{passport_id}/equipment-options")
 async def passport_equipment_options(
     passport_id: int,
@@ -336,22 +355,12 @@ async def passport_position_types(
 ):
     """Возвращает допустимые типы для ручного исправления позиции"""
     await _check_passport_editor(session, passport_id, _user)
-    _, nodes, states, equipment, _ = await PassportPositionService.load(
-        session, passport_id
-    )
-    if node_id not in nodes:
-        raise HTTPException(404, "Позиция не найдена")
-    if expected_version is not None and nodes[node_id].version != expected_version:
-        raise HTTPException(409, "Позиция изменена. Откройте исправление заново.")
     try:
-        await PassportHistoryService.correction_date(
-            session, passport_id, node_id, case_fault_date, case_id
+        return await PassportHistoryService.correction_types(
+            session, passport_id, node_id, case_fault_date, case_id, expected_version
         )
     except CaseValidationError as exc:
         raise HTTPException(422, str(exc)) from exc
-    return PassportPositionService.allowed_types(
-        states[node_id].get("equipment_id"), equipment
-    )
 
 
 @router.patch("/{passport_id}/nodes/{node_id}")
@@ -479,15 +488,19 @@ async def download_omega_passport_file(
     session: Annotated[AsyncSession, Depends(get_db)],
     _user: Annotated[User, Depends(require_viewer_or_higher)],
     instance_key: Annotated[str, Query(min_length=1, max_length=80)],
+    target: OmegaDownloadPath,
     event_id: Annotated[int | None, Query(ge=1)] = None,
     side: Literal["before", "after"] = "before",
 ):
     """Получает заводской файл из Omega при открытии ссылки"""
-    content, filename = await _passport_file_result(
+    filename = await _passport_file_result(
         PassportFileService.omega_content(
-            session, passport_id, node_id, file_id, instance_key, event_id, side
+            session, passport_id, node_id, file_id, instance_key, event_id, side,
+            target=target,
         )
     )
+    with target.open("rb") as stream:
+        content = stream.read(8)
     media_type = (
         "application/pdf"
         if content.startswith(b"%PDF-")
@@ -502,8 +515,8 @@ async def download_omega_passport_file(
         )
     )
     disposition = "attachment" if media_type == "application/octet-stream" else "inline"
-    return Response(
-        content,
+    return FileResponse(
+        target,
         media_type=media_type,
         headers={
             "Content-Disposition": f"{disposition}; filename*=utf-8''{quote(filename, safe='')}",

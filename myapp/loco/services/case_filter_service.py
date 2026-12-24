@@ -1,76 +1,59 @@
-from sqlalchemy import select, func, String
+from sqlalchemy import select, func, String, or_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.selectable import CTE
 
 from myapp.models.repair_case_equipment import RepairCaseEquipment
 from myapp.schemas.cases import CaseList
-from myapp.loco.schemas.filters import CaseFilterParams, FilterOptionsResponse
-from myapp.database.query_builders.query_case_filters import build_filtered_case_stmt
-from myapp.loco.services.case_status_service import CaseStatusService
-from myapp.loco.services.filter_options_service import FilterOptionsService
+from myapp.loco.schemas.filters import CaseFilterParams
+from myapp.database.query_builders.query_case_builders import (
+    display_numbers_stmt,
+    numbered_cases,
+)
+from myapp.database.query_builders.case_control_queries import controlled_by
+from myapp.loco.query_builders import build_filtered_case_stmt
+from myapp.services.case_status_service import CaseStatusService
+from myapp.services.personal_account.task_notifications import case_task_counts_column
 
 
 class CaseFilterService:
-    """Сервис для фильтрации случаев и получения опций фильтров"""
-
-    @staticmethod
-    def _numbered_cases() -> CTE:
-        """Добавляет порядковый номер каждому случаю по его ID"""
-        return (
-            select(
-                RepairCaseEquipment.id,
-                func.row_number()
-                .over(order_by=RepairCaseEquipment.id)
-                .label("display_number"),
-            )
-            .where(RepairCaseEquipment.direction == "loco")
-            .cte("numbered_cases")
-        )
-
-    @staticmethod
-    async def get_display_number(session: AsyncSession, case_id: int) -> int | None:
-        """Возвращает порядковый номер случая в общем списке"""
-        numbered = CaseFilterService._numbered_cases()
-        return await session.scalar(
-            select(numbered.c.display_number).where(numbered.c.id == case_id)
-        )
+    """Сервис для фильтрации и нумерации локомотивных случаев"""
 
     @staticmethod
     async def get_display_numbers(
         session: AsyncSession, search: str = "", limit: int = 50
     ) -> list[int]:
-        numbered = CaseFilterService._numbered_cases()
-        statement = select(numbered.c.display_number)
-        if search:
-            statement = statement.where(
-                numbered.c.display_number.cast(String).startswith(
-                    search, autoescape=True
-                )
-            )
-            statement = statement.order_by(numbered.c.display_number.asc())
-        else:
-            statement = statement.order_by(numbered.c.display_number.desc())
-        return list((await session.scalars(statement.limit(limit))).all())
+        statement = display_numbers_stmt("loco", search, limit)
+        return list((await session.scalars(statement)).all())
 
     @staticmethod
     async def filter_cases(
-        session: AsyncSession, params: CaseFilterParams
+        session: AsyncSession, params: CaseFilterParams, user_id: int
     ) -> dict:  # Меняем возвращаемый тип на dict
         """Основной метод фильтрации случаев с подсчетом total_count"""
 
         # Получить базовый запрос с фильтрами
-        base_stmt = build_filtered_case_stmt(params)
+        base_stmt = build_filtered_case_stmt(params, user_id=user_id)
 
-        count_stmt = select(func.count()).select_from(base_stmt.subquery())
-        total_result = await session.execute(count_stmt)
-        total_count = total_result.scalar_one()
-
-        numbered_cte = CaseFilterService._numbered_cases()
-
+        numbered_cte = numbered_cases("loco")
         stmt = base_stmt.outerjoin(
             numbered_cte, numbered_cte.c["id"] == RepairCaseEquipment.id
         )
-        stmt = stmt.add_columns(numbered_cte.c.display_number)
+        # Поиск при импорте файлов — до LIMIT/OFFSET, по номеру в интерфейсе
+        term = params.link_search.strip()
+        if term:
+            stmt = stmt.where(or_(
+                numbered_cte.c.display_number.cast(String).contains(term, autoescape=True),
+                RepairCaseEquipment.locomotive_number.icontains(term, autoescape=True),
+            ))
+        count_base = stmt if term else base_stmt
+        count_stmt = select(func.count()).select_from(count_base.subquery())
+        total_result = await session.execute(count_stmt)
+        total_count = total_result.scalar_one()
+
+        stmt = stmt.add_columns(
+            numbered_cte.c.display_number,
+            case_task_counts_column(user_id),
+            controlled_by(user_id).label("on_control"),
+        )
 
         stmt = stmt.order_by(None)
         if params.sort_order == "asc":
@@ -82,7 +65,8 @@ class CaseFilterService:
         stmt = stmt.offset(params.skip).limit(params.limit)
 
         result = await session.execute(stmt)
-        rows = result.unique().all()
+        # Счётчики JSONB не хешируются; уникальность списка определяется ID случая
+        rows = result.unique(lambda result_row: result_row[0].id).all()
 
         cases = []
         for row in rows:
@@ -94,18 +78,8 @@ class CaseFilterService:
                 case_obj, status_value
             )
             case_obj.display_number = display_number
+            case_obj.task_counts = row[3]
+            case_obj.on_control = row.on_control
             cases.append(CaseList.model_validate(case_obj))
 
         return {"items": cases, "total": total_count}
-
-    @staticmethod
-    async def get_filter_options() -> FilterOptionsResponse:
-        """Получить опции фильтров"""
-        return await FilterOptionsService.get_filter_options()
-
-    @staticmethod
-    async def get_dynamic_filter_options(
-        params: CaseFilterParams,
-    ) -> FilterOptionsResponse:
-        """Получить динамические опции фильтров"""
-        return await FilterOptionsService.get_dynamic_filter_options_optimized(params)

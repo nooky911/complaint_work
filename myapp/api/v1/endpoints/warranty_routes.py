@@ -5,7 +5,7 @@ from typing import Annotated
 from myapp.auth.dependencies import require_can_edit_case, require_viewer_or_higher
 from myapp.models.repair_case_equipment import RepairCaseEquipment
 from myapp.models.user import User
-from myapp.schemas.warranty import WarrantyWorkUpdate, WarrantyWorkResponse
+from myapp.schemas.warranty import WarrantyWorkBase, WarrantyWorkResponse
 from myapp.services import CaseValidationError
 from myapp.services.warranty_service import WarrantyService
 from myapp.database.base import get_db
@@ -40,7 +40,7 @@ async def get_warranty_work_data(
     summary="Редактирование данных по рекл. работе",
 )
 async def update_warranty_work_data(
-    warranty_data: WarrantyWorkUpdate,
+    warranty_data: WarrantyWorkBase,
     expected_revision: Annotated[int, Query(ge=1)],
     case_id: Annotated[int, Path(description="ID случая", ge=1)],
     session: Annotated[AsyncSession, Depends(get_db)],

@@ -8,6 +8,7 @@ DATABASE_URL = settings.get_db_url()
 
 engine = create_async_engine(
     url=DATABASE_URL,
+    hide_parameters=True,
     pool_size=20,
     max_overflow=10,
     pool_recycle=1800,

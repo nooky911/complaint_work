@@ -1,4 +1,5 @@
 import uuid
+import stat
 import tempfile
 import zipfile
 import asyncio
@@ -20,8 +21,28 @@ if not BASE_STORAGE_PATH.exists():
     BASE_STORAGE_PATH.mkdir(parents=True, exist_ok=True)
 
 
+class StoredFileSizeMismatch(ValueError):
+    """Размер локального файла не совпадает с сохранённым"""
+
+
 class StorageService:
     """Сервис для построения путей на диске"""
+
+    @staticmethod
+    def check_stored_file(
+        path: Path, expected_size: int, *, missing_message: str = "Файл отсутствует в хранилище"
+    ) -> None:
+        """Проверяет тип и размер файла одним обращением к метаданным диска"""
+        try:
+            source_stat = path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            raise FileNotFoundError(missing_message) from None
+        if not stat.S_ISREG(source_stat.st_mode):
+            raise FileNotFoundError(missing_message)
+        if source_stat.st_size != expected_size:
+            raise StoredFileSizeMismatch(
+                "Размер файла в хранилище изменился. Обратитесь к администратору"
+            )
 
     @staticmethod
     def _sync_create_archive(
@@ -48,32 +69,41 @@ class StorageService:
                 for case_file in files:
                     file_path = StorageService.get_full_path(case_file)
 
-                    if file_path.exists():
-                        original_name = Path(
-                            case_file.original_name.replace("\\", "/")
-                        ).name
-                        arc_name = original_name
-                        counter = 1
+                    original_name = Path(
+                        case_file.original_name.replace("\\", "/")
+                    ).name
+                    arc_name = original_name
+                    counter = 1
 
-                        # Решение проблемы одинаковых названий файлов
-                        while arc_name in used_names:
-                            name_parts = original_name.rsplit(".", 1)
-                            name_without_ext = name_parts[0]
-                            extension = (
-                                "." + name_parts[1] if len(name_parts) == 2 else ""
-                            )
+                    # Решение проблемы одинаковых названий файлов
+                    while arc_name in used_names:
+                        name_parts = original_name.rsplit(".", 1)
+                        name_without_ext = name_parts[0]
+                        extension = (
+                            "." + name_parts[1] if len(name_parts) == 2 else ""
+                        )
 
-                            arc_name = f"{name_without_ext}({counter}){extension}"
-                            counter += 1
+                        arc_name = f"{name_without_ext}({counter}){extension}"
+                        counter += 1
 
-                        used_names.add(arc_name)
+                    size_error = "Архив не создан: размер одного из файлов изменился"
+                    try:
+                        StorageService.check_stored_file(file_path, case_file.size_bytes)
                         zipf.write(file_path, arc_name)
+                    except StoredFileSizeMismatch:
+                        raise ValueError(size_error) from None
+                    except (FileNotFoundError, IsADirectoryError):
+                        raise FileNotFoundError(
+                            "Архив не создан: один из файлов отсутствует в хранилище"
+                        ) from None
+                    if zipf.getinfo(arc_name).file_size != case_file.size_bytes:
+                        raise ValueError(size_error)
+                    used_names.add(arc_name)
 
             return archive_path
 
         except Exception:
-            if archive_path.exists():
-                archive_path.unlink()
+            archive_path.unlink(missing_ok=True)
             raise
 
     @staticmethod

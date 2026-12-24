@@ -3,7 +3,8 @@ import re
 import oracledb
 from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
-from typing import Any, Generator
+from pathlib import Path
+from typing import Any, BinaryIO, Generator
 
 from myapp.config import settings
 from myapp.constants.omega.omega_stock_constants import (
@@ -23,6 +24,8 @@ from myapp.integrations.omega.stock_queries import (
     FILES_SQL,
     WAREHOUSES_SQL,
 )
+
+BLOCK_SIZE = 64 * 1024
 
 
 class OmegaStockClient:
@@ -123,6 +126,9 @@ class OmegaStockClient:
             supplier_names or {},
             parameters,
         )
+        if kind == "outbound" and "party_number" in (content_filters or {}):
+            base_sql = self._recent_outbound_documents(base_sql, conditions)
+            conditions = []
         if content_filters:
             conditions.append(
                 self._content_condition(kind, content_filters, parameters)
@@ -143,6 +149,17 @@ class OmegaStockClient:
         """
         with self._get_connection() as connection:
             return self._fetch_all(connection, sql, **parameters)
+
+    @staticmethod
+    def _recent_outbound_documents(base_sql: str, conditions: list[str]) -> str:
+        """Отбирает последние 200 подходящих накладных до чтения их состава"""
+        where = " AND ".join(conditions) if conditions else "1=1"
+        return f"""
+            SELECT d.* FROM ({base_sql}) d
+            WHERE {where}
+            ORDER BY d.DOCUMENT_DATE DESC NULLS LAST, d.DOCUMENT_ID DESC
+            FETCH FIRST 200 ROWS ONLY
+        """
 
     @staticmethod
     def _content_conditions(
@@ -196,7 +213,7 @@ class OmegaStockClient:
         supplier_names: dict[str, str],
         parameters: dict[str, Any],
     ) -> str:
-        """Подставляет имена из нашего справочника до фильтрации и сортировки Oracle."""
+        """Подставляет имена из нашего справочника до фильтрации и сортировки Oracle"""
         warehouse_alias = "sender" if kind == "inplant" else "w"
         warehouse_raw = f"{warehouse_alias}.SIGN || ' - ' || {warehouse_alias}.NAME"
         warehouse_cases = []
@@ -298,7 +315,7 @@ class OmegaStockClient:
         content_column: bool = False,
         search: str = "",
     ) -> list[str | None]:
-        """Возвращает значения колонки среди документов, прошедших остальные фильтры."""
+        """Возвращает значения колонки среди документов, прошедших остальные фильтры"""
         if not warehouse_ids or (content_column and len(search) < 2):
             return []
         parameters = {}
@@ -317,6 +334,12 @@ class OmegaStockClient:
         )
         except_column = None if content_column else column
         conditions = self._column_conditions(kind, filters, parameters, except_column)
+        if kind == "outbound" and (
+            (content_column and column == "party_number")
+            or "party_number" in (content_filters or {})
+        ):
+            base_sql = self._recent_outbound_documents(base_sql, conditions)
+            conditions = []
         if content_column and kind == "outbound" and column == "party_number" and not (
             (content_filters or {}).keys() - {"party_number", "original_document_number"}
         ):
@@ -331,17 +354,14 @@ class OmegaStockClient:
             sql = f"""
                 SELECT DISTINCT TRIM(party.NUM) AS FILTER_VALUE
                 FROM OMP_ADM.OMP_OBJECTS party
+                JOIN OMP_ADM.LOT_STOCK_DOCUMENT_BODY source_lot
+                    ON source_lot.LOT_SO_NUM_CODE = party.CODE
+                JOIN OMP_ADM.STOCK_BODY_ONSIDE_INVOICE p
+                    ON p.CODE = source_lot.BASE_CODE AND p.INVOICECODE = source_lot.DOC_CODE
+                JOIN ({base_sql}) d ON d.DOCUMENT_ID = source_lot.DOC_CODE
                 WHERE {number} LIKE :p_option_prefix ESCAPE '!'
-                  AND EXISTS (
-                      SELECT 1
-                      FROM OMP_ADM.LOT_STOCK_DOCUMENT_BODY source_lot
-                      JOIN ({base_sql}) d ON d.DOCUMENT_ID = source_lot.DOC_CODE
-                      JOIN OMP_ADM.STOCK_BODY_ONSIDE_INVOICE p
-                        ON p.CODE = source_lot.BASE_CODE AND p.INVOICECODE = source_lot.DOC_CODE
-                      WHERE source_lot.LOT_SO_NUM_CODE = party.CODE
-                        AND source_lot.LOT_DOC_CODE <> source_lot.DOC_CODE
-                        AND {where}
-                  )
+                  AND source_lot.LOT_DOC_CODE <> source_lot.DOC_CODE
+                  AND {where}
                 ORDER BY FILTER_VALUE
                 FETCH FIRST 200 ROWS ONLY
             """
@@ -430,8 +450,65 @@ class OmegaStockClient:
         with self._get_connection() as connection:
             return self._fetch_all(connection, FILES_SQL, p_document_id=document_id)
 
-    def get_file(self, document_id: int, file_id: int) -> bytes | None:
-        """Собирает файл из частей и распаковывает его при необходимости"""
+    @staticmethod
+    def _write_part(
+        target: BinaryIO, lob: oracledb.LOB | None, compressed: bool, limit: int
+    ) -> None:
+        """Читает BLOB порциями; проверяет и заявленный, и фактический размер части"""
+        if lob is None:
+            raise RuntimeError("Неполная часть файла Omega")
+        stored_size = lob.size()
+        expected = stored_size
+        offset = 1  # Индексация BLOB в Oracle начинается с единицы.
+        if compressed:
+            header = lob.read(offset=1, amount=11) if stored_size >= 11 else b""
+            if (
+                not isinstance(header, bytes)
+                or header[4:8] != b"\x78\x56\x34\x12"
+                or header[8:11] != b"BZh"
+            ):
+                raise RuntimeError("Неизвестный формат сжатия файла Omega")
+            expected = int.from_bytes(header[:4], "little")
+            offset = 9  # BZh входит в поток bzip2.
+        if expected > limit:
+            raise ValueError("Размер вложений Omega превышает допустимый лимит")
+
+        remaining = expected
+        decoder = bz2.BZ2Decompressor() if compressed else None
+        while offset <= stored_size:
+            chunk = lob.read(
+                offset=offset, amount=min(BLOCK_SIZE, stored_size - offset + 1)
+            )
+            if not isinstance(chunk, bytes):
+                raise RuntimeError("Небинарная часть файла Omega")
+            if not chunk:
+                raise RuntimeError("Неполная часть файла Omega")
+            offset += len(chunk)
+            if decoder is None:
+                target.write(chunk)
+                remaining -= len(chunk)
+                continue
+            while chunk or (not decoder.eof and not decoder.needs_input):
+                if decoder.eof:
+                    decoder = bz2.BZ2Decompressor()
+                try:
+                    output = decoder.decompress(
+                        chunk, max_length=min(BLOCK_SIZE, remaining + 1)
+                    )
+                except OSError as exc:
+                    raise RuntimeError("Повреждено сжатое вложение Omega") from exc
+                if len(output) > remaining:
+                    raise RuntimeError("Размер файла Omega не совпадает с заголовком")
+                target.write(output)
+                remaining -= len(output)
+                chunk = decoder.unused_data if decoder.eof else b""
+        if remaining or (decoder is not None and not decoder.eof):
+            raise RuntimeError("Размер файла Omega не совпадает с заголовком")
+
+    def get_file(
+        self, document_id: int, file_id: int, target: Path, *, max_size: int
+    ) -> int | None:
+        """Пишет проверенные части во временный файл и возвращает общий размер"""
         with self._get_connection() as connection:
             files = self._fetch_all(
                 connection,
@@ -442,31 +519,12 @@ class OmegaStockClient:
             if not files:
                 return None
 
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    FILE_PARTS_SQL,
-                    p_file_id=file_id,
-                )
-                chunks = []
+            with connection.cursor() as cursor, target.open("xb") as output:
+                cursor.execute(FILE_PARTS_SQL, p_file_id=file_id, fetch_lobs=True)
+                found = False
                 for _, compressed, lob in cursor:
-                    stored = lob.read()
-                    if compressed == 1:
-                        if (
-                            len(stored) < 11
-                            or int.from_bytes(stored[4:8], "little") != 0x12345678
-                            or stored[8:11] != b"BZh"
-                        ):
-                            raise RuntimeError("Неизвестный формат сжатия файла Omega")
-                        expected_size = int.from_bytes(stored[:4], "little")
-                        content = bz2.decompress(stored[8:])
-                        if len(content) != expected_size:
-                            raise RuntimeError(
-                                "Размер файла Omega не совпадает с заголовком"
-                            )
-                    else:
-                        content = stored
-                    chunks.append(content)
-
-        if not chunks:
-            return None
-        return b"".join(chunks)
+                    found = True
+                    self._write_part(
+                        output, lob, compressed == 1, max_size - output.tell()
+                    )
+                return output.tell() if found else None

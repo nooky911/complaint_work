@@ -1,15 +1,80 @@
 import api from "./api.js";
 
-const triggerDownload = (blobData, fileName) => {
-  const url = window.URL.createObjectURL(new Blob([blobData]));
+const triggerDownload = (blobData, fileName, mimeType) => {
+  const blob = mimeType
+    ? new Blob([blobData], { type: mimeType })
+    : blobData instanceof Blob
+      ? blobData
+      : new Blob([blobData]);
+  const url = window.URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.setAttribute("download", fileName);
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.URL.revokeObjectURL(url);
+  link.download = fileName;
+  try {
+    document.body.appendChild(link);
+    link.click();
+  } finally {
+    link.remove();
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+  }
 };
+
+const getDownloadFilename = (contentDisposition, fallbackName) => {
+  const extended = contentDisposition?.match(
+    /(?:^|;)\s*filename\*\s*=\s*(?:"([^"]*)"|([^;]*))/i,
+  );
+  const encoded = (extended?.[1] ?? extended?.[2])?.trim()
+    .match(/^utf-8'[^']*'(.*)$/i)?.[1];
+  if (encoded) {
+    try {
+      const decoded = decodeURIComponent(encoded);
+      if (decoded.trim()) return decoded;
+    } catch {
+      // Некорректное имя не должно мешать скачиванию файла
+    }
+  }
+
+  const ordinary = contentDisposition?.match(
+    /(?:^|;)\s*filename\s*=\s*(?:"((?:\\.|[^"\\])*)"|'([^']*)'|([^;]*))/i,
+  );
+  const fileName = ordinary?.[1]?.replace(/\\(["\\])/g, "$1") ??
+    ordinary?.[2] ?? ordinary?.[3]?.trim();
+  if (!fileName?.trim()) return fallbackName;
+
+  try {
+    return decodeURIComponent(fileName);
+  } catch {
+    // Обычное имя может содержать знак процента без кодирования
+    return fileName;
+  }
+};
+
+/** Скачивает ответ сервера с одним правилом выбора имени файла */
+export const downloadBlobResponse = (response, fallbackName, mimeType) => {
+  const fileName = getDownloadFilename(
+    response.headers?.["content-disposition"],
+    fallbackName,
+  );
+  triggerDownload(response.data, fileName, mimeType);
+  return fileName;
+};
+
+export const rethrowDownloadError = async (error) => {
+  // При скачивании JSON-ошибка тоже приходит как Blob
+  const problem = error?.response?.data;
+  if (problem instanceof Blob && problem.type.includes("json")) {
+    const data = await problem
+      .text()
+      .then(JSON.parse)
+      .catch(() => null);
+    if (data) error.response.data = data;
+  }
+  throw error;
+};
+
+// Одинаковые имена у разных сканов не означают, что это один файл
+export const attachmentKey = (file) =>
+  file.attachment_key ?? file.existingFileId ?? file.id;
 
 export const fileApi = {
   // Получение всех файлов случая
@@ -18,30 +83,19 @@ export const fileApi = {
     return response.data;
   },
 
-  uploadWarrantyFiles: async (caseId, relatedField, files) => {
-    const filesArray = Array.from(files || []);
-
-    if (filesArray.length === 0) return [];
-
-    const formData = new FormData();
-    formData.append("category", "warranty");
-    formData.append("related_field", relatedField);
-
-    filesArray.forEach((file) => formData.append("files", file));
-
-    const response = await api.post(
-      `/files/cases/${caseId}/upload-files`,
-      formData,
-    );
-    return response.data;
-  },
-
-  uploadFile: async (caseId, category, fileList, relatedField = null) => {
+  uploadFile: async (
+    caseId,
+    category,
+    fileList,
+    relatedField = null,
+    skipExisting = false,
+  ) => {
     const filesArray = Array.from(fileList || []);
 
     if (filesArray.length === 0) throw new Error("No files provided");
 
     const formData = new FormData();
+    if (skipExisting) formData.append("skip_existing", "true");
     formData.append("category", category);
 
     if (
@@ -70,27 +124,13 @@ export const fileApi = {
 
   // Скачивание файла
   downloadFile: async (fileId, fileName) => {
-    const response = await api.get(`/files/${fileId}/download`, {
-      responseType: "blob",
-    });
+    const response = await api
+      .get(`/files/${fileId}/download`, {
+        responseType: "blob",
+      })
+      .catch(rethrowDownloadError);
 
     triggerDownload(response.data, fileName);
-  },
-
-  // Скачивание архива warranty файлов
-  downloadWarrantyArchive: async (caseId, relatedField) => {
-    const formData = new FormData();
-    formData.append("category", "warranty");
-
-    const response = await api.post(
-      `/files/cases/${caseId}/archive`,
-      formData,
-      {
-        responseType: "blob",
-      },
-    );
-
-    triggerDownload(response.data, `warranty_${relatedField}_${caseId}.zip`);
   },
 
   // Скачивание архива всех файлов
@@ -98,42 +138,13 @@ export const fileApi = {
     const formData = new FormData();
     formData.append("category", category);
 
-    const response = await api.post(
-      `/files/cases/${caseId}/archive`,
-      formData,
-      {
+    const response = await api
+      .post(`/files/cases/${caseId}/archive`, formData, {
         responseType: "blob",
-      },
-    );
+      })
+      .catch(rethrowDownloadError);
 
-    let fileName = `${category}_files_${caseId}.zip`;
-
-    const contentDisposition = response.headers["content-disposition"];
-    if (contentDisposition) {
-      const filenameMatch = contentDisposition.match(
-        /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/,
-      );
-      if (filenameMatch && filenameMatch[1]) {
-        fileName = filenameMatch[1].replace(/['"]/g, "");
-
-        if (fileName.startsWith("utf-8")) {
-          fileName = fileName.substring(5);
-          if (fileName.startsWith("_")) {
-            fileName = fileName.substring(1);
-          }
-        }
-      }
-    }
-
-    if (fileName.includes("%")) {
-      try {
-        fileName = decodeURIComponent(fileName);
-      } catch {
-        // Сохраняем исходное имя, если сервер вернул некорректное кодирование
-      }
-    }
-
-    triggerDownload(response.data, fileName);
+    downloadBlobResponse(response, `${category}_files_${caseId}.zip`);
   },
 
   // Поиск уникальных файлов для переиспользования

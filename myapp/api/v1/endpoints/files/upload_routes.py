@@ -15,7 +15,8 @@ from myapp.models.case_files import (
     WaybillDocumentField,
 )
 from myapp.models.user import User
-from myapp.services.file_service import FileService
+from myapp.services.files.file_management_service import FileManagementService
+from myapp.services.files.upload_service import FileUploadService
 from myapp.database.base import get_db
 from myapp.schemas.files import FileInfo
 from myapp.auth.dependencies import (
@@ -47,7 +48,7 @@ async def upload_single_file(
 ):
     """Загрузка одного файла с указанием категории и related_field для warranty"""
     try:
-        return await FileService.upload_file(
+        return await FileUploadService.upload_file(
             session, case_id, category, file, related_field
         )
     except Exception as e:
@@ -67,6 +68,7 @@ async def upload_multiple_files(
         WarrantyDocumentField | WaybillDocumentField | None, Form(...)
     ] = None,
     files: list[UploadFile] = File(...),
+    skip_existing: Annotated[bool, Form()] = False,
     session: AsyncSession = Depends(get_db),
     _current_user: User = Depends(require_can_edit_case),
 ):
@@ -74,11 +76,8 @@ async def upload_multiple_files(
         related_field = None
 
     try:
-        if not isinstance(files, list):
-            files = [files]
-
-        return await FileService.upload_files(
-            session, case_id, category, files, related_field
+        return await FileUploadService.upload_files(
+            session, case_id, category, files, related_field, skip_existing=skip_existing
         )
     except Exception as e:
         handle_file_not_found(e)
@@ -107,7 +106,7 @@ async def link_existing_file_to_case(
 ):
     """Привязка уже загруженного ранее файла к новому случаю"""
     try:
-        return await FileService.link_existing_file(
+        return await FileManagementService.link_existing_file(
             session, case_id, existing_file_id, category, related_field
         )
     except Exception as e:

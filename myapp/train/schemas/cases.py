@@ -4,8 +4,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from myapp.schemas.cases import CaseBase, PassportLinkInput
 from myapp.schemas.omega.product_passports import PassportPositionContext
-from myapp.schemas.warranty import WarrantyWorkUpdate
-from myapp.schemas.waybill import WaybillDocUpdate
+from myapp.schemas.warranty import WarrantyWorkBase
+from myapp.schemas.waybill import WaybillDocBase
+from myapp.schemas.case_tasks import CaseNoteFields
 
 
 class TrainPassportPositionContext(PassportPositionContext):
@@ -29,7 +30,7 @@ class TrainDetailsInput(BaseModel):
     passport_node_ids: list[int] = Field(default_factory=list, max_length=100)
 
 
-class TrainCaseInput(CaseBase):
+class TrainCaseInput(CaseNoteFields, CaseBase):
     """Полная форма создания или редактирования поездного случая"""
 
     model_config = ConfigDict(extra="forbid")
@@ -42,8 +43,8 @@ class TrainCaseInput(CaseBase):
     repair_type_id: int = Field(gt=0)
     component_quantity: int = Field(default=1, gt=0)
     train: TrainDetailsInput
-    warranty_work: WarrantyWorkUpdate = Field(default_factory=WarrantyWorkUpdate)
-    waybill_doc: WaybillDocUpdate = Field(default_factory=WaybillDocUpdate)
+    warranty_work: WarrantyWorkBase = Field(default_factory=WarrantyWorkBase)
+    waybill_doc: WaybillDocBase = Field(default_factory=WaybillDocBase)
 
 
 class TrainReplacementPreview(BaseModel):

@@ -1,5 +1,4 @@
 from datetime import date, datetime
-
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -51,9 +50,6 @@ class ProductPassport(Base):
         back_populates="product_passports"
     )
     product_number: Mapped[str] = mapped_column(String(50), nullable=False)
-    import_version: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=2, server_default="2"
-    )
     omega_root_code: Mapped[int] = mapped_column(
         BigInteger, nullable=False, unique=True
     )

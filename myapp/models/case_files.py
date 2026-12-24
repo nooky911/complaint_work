@@ -1,3 +1,4 @@
+from hashlib import sha256
 from sqlalchemy import Integer, String, ForeignKey, Enum
 from sqlalchemy.orm import relationship, Mapped, mapped_column
 from enum import Enum as PyEnum
@@ -40,6 +41,11 @@ class CaseFile(Base):
     mime_type: Mapped[str] = mapped_column(String(100), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     related_field: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+    @property
+    def attachment_key(self) -> str:
+        """Общий идентификатор ссылок без выдачи пути или имени в хранилище"""
+        return sha256(self.file_path.encode()).hexdigest()
 
     # Enum
     category: Mapped[FileCategory] = mapped_column(

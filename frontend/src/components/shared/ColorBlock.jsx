@@ -1,5 +1,11 @@
-
 const colorClasses = {
+  slate: {
+    border: "border-slate-300",
+    bgFrom: "from-slate-100",
+    bgTo: "to-white",
+    accent: "bg-slate-600",
+    title: "text-slate-700",
+  },
   blue: {
     border: "border-blue-100",
     bgFrom: "from-blue-50",
@@ -15,6 +21,14 @@ const colorClasses = {
     accent: "bg-[#22c55e]",
     icon: "text-[#16a34a]",
     title: "text-[#15803d]",
+  },
+  red: {
+    border: "border-red-100",
+    bgFrom: "from-red-50",
+    bgTo: "to-white",
+    accent: "bg-red-500",
+    icon: "text-red-700",
+    title: "text-red-800",
   },
   orange: {
     border: "border-orange-100",
@@ -53,16 +67,21 @@ const colorClasses = {
 export function ColorBlock({
   blockTitle,
   blockIcon,
+  headerActions,
+  bareContent = false,
+  joinedHeader = false,
   blockColor = "blue",
+  contentClassName = "border-slate-200 bg-slate-200/60 p-3",
   children,
 }) {
   const colors = colorClasses[blockColor] || colorClasses.blue;
+  const joined = joinedHeader && !bareContent;
 
   return (
-    <div className="space-y-3">
+    <div className={joined ? undefined : "space-y-3"}>
       {/* Заголовок блока */}
       <div
-        className={`relative mb-3 flex items-center gap-2 rounded-lg border ${colors.border} bg-gradient-to-r ${colors.bgFrom} ${colors.bgTo} px-3 py-2 shadow-md`}
+        className={`relative flex items-center gap-2 rounded-lg border ${colors.border} bg-linear-to-r ${colors.bgFrom} ${colors.bgTo} px-3 py-2 ${joined ? "z-10 shadow-[0_3px_4px_-2px_rgba(15,23,42,0.28)]" : "mb-3 shadow-md"}`}
       >
         <div
           className={`absolute top-0 bottom-0 left-0 w-1 rounded-l-lg ${colors.accent}`}
@@ -73,10 +92,17 @@ export function ColorBlock({
         >
           {blockTitle}
         </h3>
+        {headerActions}
       </div>
 
       {/* Контент блока */}
-      <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-200/50 p-3 shadow-sm">
+      <div
+        className={
+          bareContent
+            ? "space-y-3"
+            : `space-y-3 shadow-sm ${joined ? "mx-2 -mt-px rounded-b-lg border-x border-b sm:mx-4" : "rounded-lg border"} ${contentClassName}`
+        }
+      >
         {children}
       </div>
     </div>

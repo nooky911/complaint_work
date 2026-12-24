@@ -11,7 +11,7 @@ export function PassportSelectionGroup({ role, count, children }) {
         </p>
         <p className="flex shrink-0 items-baseline gap-2 text-sm font-bold text-indigo-900">
           Количество:
-          <span className="rounded-md bg-indigo-100 px-2 text-base font-black text-indigo-700">
+          <span className="rounded-md bg-indigo-100 px-2 text-base font-bold text-indigo-700">
             {count}
           </span>
         </p>

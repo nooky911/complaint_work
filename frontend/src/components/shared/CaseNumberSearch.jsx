@@ -1,3 +1,5 @@
+import { useAnimatedPresence } from "../../hooks/useAnimatedPresence";
+import { CASE_VIEW_LABELS, ACTION_LABELS, FEEDBACK_LABELS, SEARCH_LABELS } from "../../constants/labels";
 import { useId, useState } from "react";
 import { Search, X } from "lucide-react";
 import { useDropdown } from "../../hooks/useDropdown";
@@ -32,6 +34,9 @@ export function CaseNumberSearch({
       ? Number(caseNumberInput)
       : null);
 
+  const menuOpen = isNumberSearchOpen;
+  const menuVisible = useAnimatedPresence(menuOpen);
+
   return (
     <>
       {/* Кнопка поиска случая по его номеру */}
@@ -48,20 +53,20 @@ export function CaseNumberSearch({
             setNumberSearchOpen(!isNumberSearchOpen);
           }}
           aria-expanded={isNumberSearchOpen}
-          className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-black tracking-wider uppercase shadow-sm transition-colors ${
+          className={`flex items-center gap-2 h-9 rounded-lg border px-3 py-2.5 text-xs font-bold tracking-wider uppercase shadow-sm transition-colors ${
             quickCaseNumber
               ? "border-indigo-600 bg-indigo-600 text-white"
               : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
           }`}
         >
           <Search className="h-4 w-4" />
-          {quickCaseNumber ? `Случай №${quickCaseNumber}` : "№ случая"}
+          {quickCaseNumber ? `Случай №${quickCaseNumber}` : CASE_VIEW_LABELS.caseNumber}
         </button>
         {quickCaseNumber && (
           <button
             type="button"
-            title="Сбросить поиск по номеру"
-            aria-label="Сбросить поиск по номеру"
+            title={SEARCH_LABELS.resetCaseNumber}
+            aria-label={SEARCH_LABELS.resetCaseNumber}
             onClick={() => {
               onChange(null);
               setNumberSearchOpen(false);
@@ -71,7 +76,7 @@ export function CaseNumberSearch({
             <X className="h-4 w-4" />
           </button>
         )}
-        {isNumberSearchOpen && (
+        {menuVisible && (
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -79,7 +84,7 @@ export function CaseNumberSearch({
               onChange(candidateNumber);
               setNumberSearchOpen(false);
             }}
-            className="absolute top-full left-0 z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-300 bg-white p-3 shadow-xl"
+            data-open={menuOpen} inert={!menuOpen} className="dropdown-reveal absolute top-full left-0 z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-300 bg-white p-3 shadow-xl"
           >
             <label
               htmlFor={inputId}
@@ -108,7 +113,7 @@ export function CaseNumberSearch({
             <div className="mt-2 max-h-48 overflow-y-auto">
               {numberChoices.isFetching || numberSearchPending ? (
                 <p className="py-3 text-center text-xs text-slate-500">
-                  Загрузка…
+                  {FEEDBACK_LABELS.loading}
                 </p>
               ) : numberChoices.isError ? (
                 <button
@@ -116,7 +121,7 @@ export function CaseNumberSearch({
                   onClick={() => numberChoices.refetch()}
                   className="py-3 text-xs text-red-700"
                 >
-                  Ошибка загрузки. Повторить
+                  {FEEDBACK_LABELS.loadRetry}
                 </button>
               ) : numberChoices.data?.length ? (
                 numberChoices.data.map((number) => (
@@ -144,7 +149,7 @@ export function CaseNumberSearch({
                 onClick={() => setNumberSearchOpen(false)}
                 className="rounded-lg px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100"
               >
-                Отмена
+                {ACTION_LABELS.cancel}
               </button>
               <button
                 type="submit"

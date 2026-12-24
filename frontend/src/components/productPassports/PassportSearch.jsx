@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Search } from "lucide-react";
+import { SearchableSelect } from "../inputs/index.jsx";
+import { useAnimatedPresence } from "../../hooks/useAnimatedPresence";
+import { REPAIR_FIELDS_LABELS, FORM_HINT_LABELS } from "../../constants/labels";
+import { useDropdown } from "../../hooks/useDropdown";
+import { useState } from "react";
+import { Search } from "lucide-react";
 
 import { useProductPassportSearch } from "../../hooks/api/index.jsx";
 import { useDebouncedValue } from "../../hooks/useDebounce";
@@ -12,29 +16,24 @@ export function PassportSearch({
   onPassportSelect,
 }) {
   const [number, setNumber] = useState("");
-  const [isOpen, setIsOpen] = useState(false);
-  const containerRef = useRef(null);
+  const { isOpen, setIsOpen, containerRef } = useDropdown();
   const debouncedNumber = useDebouncedValue(number, 300);
-  const { data: passports = [], isFetching, isError } = useProductPassportSearch(
+  const {
+    data: passports = [],
+    isFetching,
+    isError,
+  } = useProductPassportSearch(
     selectedModelId,
     debouncedNumber,
     direction,
     isOpen,
   );
 
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (!containerRef.current?.contains(event.target)) setIsOpen(false);
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  const handleModelChange = (event) => {
+  const handleModelChange = (id) => {
     setNumber("");
     setIsOpen(false);
     onPassportSelect(null);
-    onModelChange(event.target.value ? Number(event.target.value) : null);
+    onModelChange(id == null ? null : Number(id));
   };
 
   const handleNumberChange = (event) => {
@@ -49,28 +48,22 @@ export function PassportSearch({
     onPassportSelect(passport.id);
   };
 
+  const menuOpen = isOpen && Boolean(selectedModelId);
+  const menuVisible = useAnimatedPresence(menuOpen);
+
   return (
     <div className="grid gap-5 md:grid-cols-2">
-      <div className="flex flex-col gap-1">
-        <label className="ml-1 text-xs font-bold tracking-wider text-slate-500 uppercase">
-          Модель {direction === "train" ? "электропоезда" : "локомотива"}
-        </label>
-        <div className="relative">
-          <select
-            value={selectedModelId || ""}
-            onChange={handleModelChange}
-            className="w-full appearance-none rounded-lg border border-gray-200 bg-white px-3 py-2 pr-10 text-sm font-bold text-slate-900 shadow-sm transition-all outline-none focus:border-indigo-500"
-          >
-            <option value="">Выберите модель</option>
-            {models.map((model) => (
-              <option key={model.id} value={model.id}>
-                {model.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-        </div>
-      </div>
+      <SearchableSelect
+        label={
+          direction === "train"
+            ? "Модель электропоезда"
+            : REPAIR_FIELDS_LABELS.locomotive_model
+        }
+        value={selectedModelId == null ? null : Number(selectedModelId)}
+        onChange={handleModelChange}
+        options={models.map((model) => ({ ...model, id: Number(model.id) }))}
+        placeholder="Выберите модель"
+      />
 
       <div className="relative flex flex-col gap-1" ref={containerRef}>
         <label className="ml-1 text-xs font-bold tracking-wider text-slate-500 uppercase">
@@ -90,7 +83,7 @@ export function PassportSearch({
             placeholder={
               selectedModelId
                 ? "Выберите или введите номер"
-                : "Сначала выберите модель"
+                : FORM_HINT_LABELS.selectModelFirst
             }
             autoComplete="off"
             className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 pr-10 text-sm font-bold text-slate-900 shadow-sm transition-all outline-none placeholder:font-normal placeholder:text-slate-400 focus:border-indigo-500 disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-400"
@@ -102,10 +95,17 @@ export function PassportSearch({
           )}
         </div>
 
-        {isOpen && selectedModelId && (
-          <div className="absolute top-full z-20 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
+        {menuVisible && (
+          <div
+            data-open={menuOpen}
+            inert={!menuOpen}
+            className="dropdown-reveal absolute top-full z-20 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl"
+          >
             {isError ? (
-              <div role="alert" className="px-3 py-4 text-center text-xs text-red-600">
+              <div
+                role="alert"
+                className="px-3 py-4 text-center text-xs text-red-600"
+              >
                 Не удалось загрузить список паспортов
               </div>
             ) : passports.length ? (
@@ -116,7 +116,7 @@ export function PassportSearch({
                   onClick={() => handleSelect(passport)}
                   className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition-colors hover:bg-indigo-50"
                 >
-                  <span className="text-sm font-black text-slate-900">
+                  <span className="text-sm font-bold text-slate-900">
                     №{passport.product_number}
                   </span>
                   <span className="ml-3 truncate text-xs text-slate-500">
@@ -126,10 +126,15 @@ export function PassportSearch({
               ))
             ) : !isFetching ? (
               <div className="px-3 py-4 text-center text-xs font-medium text-slate-400">
-                {debouncedNumber.trim() ? "Паспорт с таким номером не найден" : "Нет паспортов для этой модели"}
+                {debouncedNumber.trim()
+                  ? "Паспорт с таким номером не найден"
+                  : "Нет паспортов для этой модели"}
               </div>
             ) : (
-              <div role="status" className="px-3 py-4 text-center text-xs text-slate-400">
+              <div
+                role="status"
+                className="px-3 py-4 text-center text-xs text-slate-400"
+              >
                 Загрузка паспортов…
               </div>
             )}

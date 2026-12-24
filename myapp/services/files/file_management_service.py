@@ -1,11 +1,11 @@
 import asyncio
-from functools import partial
 from pathlib import Path
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
-from myapp.services.user_access_service import lock_case_for_change
+from myapp.services.case_events import notify_case_change
+from myapp.services.case_lock_service import lock_case_for_change
 from myapp.models.repair_case_equipment import RepairCaseEquipment
 from myapp.database.base import async_session_maker
 from myapp.database.transactional import transactional
@@ -17,6 +17,7 @@ from myapp.models.case_files import (
 )
 from myapp.schemas.files import FileInfo
 from myapp.services.storage_service import StorageService
+from myapp.validators.file_validator import FileValidator, HEADER_SIZE, MAX_CASE_SIZE
 
 
 class FileManagementService:
@@ -31,15 +32,51 @@ class FileManagementService:
         return result.scalar_one_or_none()
 
     @staticmethod
+    async def ensure_case_capacity(session: AsyncSession, case_id: int, added: int) -> None:
+        """Считает все категории под блокировкой целевого случая"""
+        stmt = select(func.sum(CaseFile.size_bytes)).where(CaseFile.case_id == case_id)
+        if (await session.scalar(stmt) or 0) + added > MAX_CASE_SIZE:
+            raise ValueError(
+                f"Превышен общий лимит размера для случая ({MAX_CASE_SIZE // (1024 * 1024)} МБ)"
+            )
+
+    @staticmethod
+    async def lock_path(session: AsyncSession, file_path: str) -> None:
+        """Сериализует операции по физическому пути, включая разные ссылки на него"""
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"case-file:{file_path}"},
+        )
+
+    @staticmethod
+    async def _lock_file(session: AsyncSession, source: CaseFile) -> CaseFile | None:
+        """Снова проверяет исходную запись под общей блокировкой"""
+        await FileManagementService.lock_path(session, source.file_path)
+        # Пока ожидали блокировку, последняя ссылка могла исчезнуть.
+        return await session.scalar(
+            select(CaseFile)
+            .where(
+                CaseFile.id == source.id,
+                CaseFile.case_id == source.case_id,
+                CaseFile.file_path == source.file_path,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+    @staticmethod
     @transactional
-    async def delete_file(session: AsyncSession, file_id: int) -> int:
-        """Удаление файла (проверяет, есть ли другие ссылки на этот файл на диске)"""
+    async def delete_file(session: AsyncSession, file_id: int, *, notify: bool = True) -> int:
+        """Удаляет ссылку, сохраняет общие данные и уведомляет об отдельном изменении"""
 
         case_file = await FileManagementService.get_file_by_id(session, file_id)
         if not case_file:
             return 0
 
-        await lock_case_for_change(session, case_file.case_id)
+        case = await lock_case_for_change(session, case_file.case_id)
+        case_file = await FileManagementService._lock_file(session, case_file)
+        if not case_file:
+            return 0
 
         stmt = (
             select(func.count())
@@ -49,31 +86,45 @@ class FileManagementService:
         usage_count = await session.execute(stmt)
         count = usage_count.scalar() or 0
 
-        delete_stmt = delete(CaseFile).where(CaseFile.id == file_id)
-        result = await session.execute(delete_stmt)
+        delete_stmt = delete(CaseFile).where(CaseFile.id == file_id).returning(CaseFile.id)
+        if await session.scalar(delete_stmt) is None:
+            return 0
         await session.flush()
 
-        if result.rowcount and count <= 1:
-            full_path = StorageService.get_full_path(case_file)
-            file_path = case_file.file_path
-
-            session.info.setdefault("after_commit", []).append(
-                partial(FileManagementService._delete_unused_file, file_path, full_path)
-            )
-
-        return result.rowcount  # type: ignore
+        if count <= 1:
+            FileManagementService.schedule_cleanup(session, case_file)
+        if notify:
+            await notify_case_change(session, case.direction, case.regional_center_id)
+        return 1
 
     @staticmethod
-    async def _delete_unused_file(file_path: str, full_path: Path) -> None:
-        """Удаляет файл с диска после сохранения, если на него больше нет ссылок"""
-        async with async_session_maker() as session:
-            remaining = await session.scalar(
-                select(func.count())
-                .select_from(CaseFile)
-                .where(CaseFile.file_path == file_path)
-            )
-            if not remaining:
-                await asyncio.to_thread(full_path.unlink, missing_ok=True)
+    def schedule_cleanup(
+        session: AsyncSession, record: CaseFile, *, after_rollback: bool = False
+    ) -> None:
+        """Удаляет байты лишь после проверки ссылок в отдельной транзакции"""
+        file_path = record.file_path
+        full_path = StorageService.get_full_path(record)
+        bind = session.bind
+
+        async def delete_unused_file():
+            async with async_session_maker() as check:
+                # После RELEASE SAVEPOINT блокировка остаётся у внешней транзакции.
+                # Повторный захват с другой сессии тогда заблокирует сам себя.
+                held_by_outer = (
+                    not after_rollback
+                    and isinstance(bind, AsyncConnection)
+                    and bind.in_transaction()
+                )
+                if not held_by_outer:
+                    await FileManagementService.lock_path(check, file_path)
+                remaining = await check.scalar(
+                    select(CaseFile.id).where(CaseFile.file_path == file_path).limit(1)
+                )
+                if remaining is None:
+                    await asyncio.to_thread(full_path.unlink, missing_ok=True)
+
+        event = "after_rollback" if after_rollback else "after_commit"
+        session.info.setdefault(event, []).append(delete_unused_file)
 
     @staticmethod
     async def search_unique_files(
@@ -111,6 +162,20 @@ class FileManagementService:
         return list(result.scalars().all())
 
     @staticmethod
+    def _check_stored_file(source: CaseFile) -> None:
+        """Не создаёт новую ссылку на утраченный или некорректный файл"""
+        path = StorageService.get_full_path(source)
+        if not path.is_file():
+            raise FileNotFoundError("Исходный файл не найден на диске")
+        if path.stat().st_size != source.size_bytes:
+            raise ValueError("Размер исходного файла изменился")
+        FileValidator.validate_size(source.size_bytes)
+        with path.open("rb") as stream:
+            FileValidator.validate_content(
+                source.original_name, source.mime_type, stream.read(HEADER_SIZE), source.category
+            )
+
+    @staticmethod
     @transactional
     async def link_existing_file(
         session: AsyncSession,
@@ -121,27 +186,52 @@ class FileManagementService:
     ) -> CaseFile:
         """Создает ссылку на уже существующий файл для нового случая"""
 
-        await lock_case_for_change(session, case_id)
-        existing_file = await FileManagementService.get_file_by_id(
-            session, existing_file_id
-        )
+        target = await lock_case_for_change(session, case_id)
+        FileValidator.validate_attachment(category, related_field)
+        existing_file = await FileManagementService.get_file_by_id(session, existing_file_id)
+        if existing_file:
+            existing_file = await FileManagementService._lock_file(session, existing_file)
         if not existing_file:
-            raise ValueError(f"Исходный файл с ID {existing_file_id} не найден")
+            raise FileNotFoundError("Исходный файл не найден")
 
-        directions = dict(
-            (
-                await session.execute(
-                    select(RepairCaseEquipment.id, RepairCaseEquipment.direction).where(
-                        RepairCaseEquipment.id.in_([case_id, existing_file.case_id])
-                    )
-                )
-            ).all()
+        source_direction = await session.scalar(
+            select(RepairCaseEquipment.direction).where(
+                RepairCaseEquipment.id == existing_file.case_id
+            )
         )
-        if case_id not in directions or existing_file.case_id not in directions:
+        if source_direction is None:
             raise FileNotFoundError("Случай не найден")
-        if directions[case_id] != directions[existing_file.case_id]:
+        if target.direction != source_direction:
             raise HTTPException(422, "Нельзя привязать файл из другого направления")
 
+        # Первичное и повторное уведомления имеют общий список источников в интерфейсе.
+        notifications = {WarrantyDocumentField.notification, WarrantyDocumentField.re_notification}
+        if existing_file.category != category or (
+            existing_file.related_field != related_field
+            and not (
+                category == FileCategory.warranty
+                and existing_file.related_field in notifications
+                and related_field in notifications
+            )
+        ):
+            raise ValueError("Исходный файл не соответствует выбранному полю документа")
+
+        attached = await session.scalar(
+            select(CaseFile)
+            .where(
+                CaseFile.case_id == case_id,
+                CaseFile.category == category,
+                CaseFile.related_field == related_field,
+                CaseFile.file_path == existing_file.file_path,
+            )
+            .order_by(CaseFile.id)
+            .limit(1)
+        )
+        if attached:
+            return attached
+
+        await asyncio.to_thread(FileManagementService._check_stored_file, existing_file)
+        await FileManagementService.ensure_case_capacity(session, case_id, existing_file.size_bytes)
         new_file = CaseFile(
             case_id=case_id,
             category=category,
@@ -155,6 +245,7 @@ class FileManagementService:
 
         session.add(new_file)
         await session.flush()
+        await notify_case_change(session, target.direction, target.regional_center_id)
         return new_file
 
     @staticmethod
@@ -169,8 +260,10 @@ class FileManagementService:
 
         full_path = StorageService.get_full_path(case_file)
 
-        if not full_path.exists():
-            raise FileNotFoundError(f"Файл с ID {file_id} не найден на диске")
+        StorageService.check_stored_file(
+            full_path, case_file.size_bytes,
+            missing_message=f"Файл с ID {file_id} не найден на диске",
+        )
 
         return full_path, case_file
 
@@ -227,3 +320,19 @@ class FileManagementService:
             grouped_files["all_waybill"] = waybill_files
 
         return grouped_files
+
+    @staticmethod
+    async def create_archive(
+        session: AsyncSession,
+        case_id: int,
+        category: FileCategory,
+    ) -> Path:
+        """Создать архив с файлами"""
+        files = await FileManagementService.get_files_by_case(
+            session, case_id, category
+        )
+
+        if not files:
+            raise FileNotFoundError(f"Файлов для категории {category.value} не найдено")
+
+        return await StorageService.create_archive(case_id, category, files)

@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 
 from myapp.models.case_files import FileCategory
 from myapp.models.user import User
-from myapp.services.file_service import FileService
+from myapp.services.files.file_management_service import FileManagementService
 from myapp.database.base import get_db
 from myapp.schemas.files import FileInfo
 from myapp.auth.dependencies import (
@@ -37,7 +37,7 @@ async def get_case_files(
 ):
     """Получить список файлов случая с опциональной фильтрацией по категории"""
     try:
-        return await FileService.get_files_by_case(session, case_id, category)
+        return await FileManagementService.get_files_by_case(session, case_id, category)
     except Exception as e:
         handle_file_not_found(e)
 
@@ -54,7 +54,7 @@ async def get_case_files_grouped(
 ):
     """Возвращает все файлы случая, сгруппированные по категории случая (primary/warranty)"""
     try:
-        return await FileService.get_files_by_case_cached(session, case_id)
+        return await FileManagementService.get_files_by_case_cached(session, case_id)
     except Exception as e:
         handle_file_not_found(e)
 
@@ -71,7 +71,7 @@ async def delete_file(
 ):
     """Удалить файл по ID"""
     try:
-        deleted_count = await FileService.delete_file(session, file_id)
+        deleted_count = await FileManagementService.delete_file(session, file_id)
         if deleted_count == 0:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -97,7 +97,7 @@ async def search_files(
 ):
     """Поиск файлов для сервиса по прикреплению к случаям"""
     try:
-        return await FileService.search_unique_files(
+        return await FileManagementService.search_unique_files(
             session, category, related_field, query, direction=direction
         )
     except Exception as e:

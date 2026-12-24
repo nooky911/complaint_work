@@ -107,9 +107,10 @@ export const restrictedApi = {
         signal,
       })
     ).data,
-  filters: async (filters = {}) => {
+  filters: async (filters = {}, signal) => {
     const { data } = await api.get("/restricted/cases/filters", {
       params: { filters: JSON.stringify(filters) },
+      signal,
     });
     const result = {};
     for (const [option, key] of Object.entries(optionFields))

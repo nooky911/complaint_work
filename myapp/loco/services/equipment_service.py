@@ -6,14 +6,14 @@ from myapp.database.transactional import transactional
 from myapp.models import RepairCaseEquipment
 from myapp.loco.models.equipment import Equipment, EquipmentMalfunction
 from myapp.models.malfunctions import Malfunction
-from myapp.models.auxiliaries import Supplier
 from myapp.loco.schemas.equipment import (
     EquipmentWithPathResponse,
     EquipmentCreate,
     EquipmentUpdate,
 )
-from myapp.schemas.catalogs import SupplierUpdate, MalfunctionUpdate
+from myapp.services.catalog_management_service import get_or_create_supplier, get_or_create_malfunction
 from myapp.services.cache_service import cache
+from myapp.services.case_events import notify_case_change
 
 
 class EquipmentService:
@@ -35,63 +35,6 @@ class EquipmentService:
         parents_with_children = {row[0] for row in result}
 
         return {eq_id: (eq_id in parents_with_children) for eq_id in equipment_ids}
-
-    @staticmethod
-    @transactional
-    async def get_or_create_supplier(
-        session: AsyncSession, name: str
-    ) -> tuple[Supplier, bool]:
-        """Найти поставщика по имени или создать нового, если его нет"""
-
-        stmt = select(Supplier).where(Supplier.supplier_name == name)
-        supplier = (await session.execute(stmt)).scalar_one_or_none()
-
-        was_created = False
-        if not supplier:
-            supplier = Supplier(supplier_name=name)
-            session.add(supplier)
-            await session.flush()
-            was_created = True
-            cache.clear_after_commit(session)
-
-        return supplier, was_created
-
-    @staticmethod
-    @transactional
-    async def update_supplier(
-        session: AsyncSession, supplier_id: int, data: SupplierUpdate
-    ) -> Supplier:
-        """Редактирует имя Поставщика"""
-
-        supplier: Supplier | None = await session.get(Supplier, supplier_id)
-
-        if not supplier:
-            raise ValueError(f"Поставщик с ID {supplier_id} не найден")
-
-        if data.supplier_name:
-            stmt = select(Supplier).where(Supplier.supplier_name == data.supplier_name)
-            existing = (await session.execute(stmt)).scalar_one_or_none()
-
-            if existing and existing.id != supplier_id:
-                raise ValueError(
-                    f"Поставщик '{data.supplier_name}' уже есть в справочнике"
-                )
-
-            supplier.supplier_name = data.supplier_name
-
-        await session.flush()
-        cache.clear_after_commit(session)
-
-        return supplier
-
-    @staticmethod
-    @transactional
-    async def delete_supplier(session: AsyncSession, supplier_id: int) -> bool:
-        """Удаляет справочник с общей проверкой ссылок обоих направлений"""
-        from myapp.services.catalog_management_service import delete_catalog_reference
-
-        await delete_catalog_reference(session, "suppliers", supplier_id)
-        return True
 
     @staticmethod
     async def find_supplier_in_parents(
@@ -128,6 +71,17 @@ class EquipmentService:
             session, equipment_id
         )
 
+        return EquipmentService.apply_supplier_override(
+            base_supplier_id, locomotive_number, locomotive_model_id
+        )
+
+    @staticmethod
+    def apply_supplier_override(
+        base_supplier_id: int | None,
+        locomotive_number: str | None,
+        locomotive_model_id: int | None,
+    ) -> int | None:
+        """Применяет правила переназначения поставщика для локомотива"""
         if base_supplier_id is None:
             return None
 
@@ -152,61 +106,6 @@ class EquipmentService:
             return 55
 
         return base_supplier_id
-
-    @staticmethod
-    @transactional
-    async def get_or_create_malfunction(
-        session: AsyncSession, name: str
-    ) -> Malfunction:
-        """Найти или создать неисправность"""
-
-        stmt = select(Malfunction).where(Malfunction.defect_name == name)
-        malf = (await session.execute(stmt)).scalar_one_or_none()
-        if not malf:
-            malf = Malfunction(defect_name=name)
-            session.add(malf)
-            await session.flush()
-            cache.clear_after_commit(session)
-        return malf
-
-    @staticmethod
-    @transactional
-    async def update_malfunction(
-        session: AsyncSession, malf_id: int, data: MalfunctionUpdate
-    ) -> Malfunction:
-        """Редактирует имя неисправности"""
-
-        malfunction: Malfunction | None = await session.get(Malfunction, malf_id)
-
-        if not malfunction:
-            raise ValueError(f"Неисправность с ID {malf_id} не найдена")
-
-        if data.defect_name:
-            stmt = select(Malfunction).where(
-                Malfunction.defect_name == data.defect_name
-            )
-            existing = (await session.execute(stmt)).scalar_one_or_none()
-
-            if existing and existing.id != malf_id:
-                raise ValueError(
-                    f"Неисправность '{data.defect_name}' уже есть в справочнике"
-                )
-
-            malfunction.defect_name = data.defect_name
-
-        await session.flush()
-        cache.clear_after_commit(session)
-
-        return malfunction
-
-    @staticmethod
-    @transactional
-    async def delete_malfunction(session: AsyncSession, malf_id: int) -> bool:
-        """Удаляет справочник с общей проверкой ссылок обоих направлений"""
-        from myapp.services.catalog_management_service import delete_catalog_reference
-
-        await delete_catalog_reference(session, "malfunctions", malf_id)
-        return True
 
     @staticmethod
     async def _get_existing_equipment(
@@ -354,7 +253,7 @@ class EquipmentService:
         target_supplier_id = data.supplier_id
 
         if data.new_supplier_name:
-            supp = await EquipmentService.get_or_create_supplier(
+            supp, _ = await get_or_create_supplier(
                 session, data.new_supplier_name
             )
             target_supplier_id = supp.id
@@ -371,7 +270,7 @@ class EquipmentService:
 
         if data.new_malfunctions:
             for name in data.new_malfunctions:
-                m = await EquipmentService.get_or_create_malfunction(session, name)
+                m = await get_or_create_malfunction(session, name)
                 all_malf_ids.append(m.id)
 
         if all_malf_ids:
@@ -442,6 +341,7 @@ class EquipmentService:
         result = await session.execute(
             select(RepairCaseEquipment)
             .where(
+                RepairCaseEquipment.direction == "loco",
                 or_(
                     RepairCaseEquipment.component_equipment_id.in_(equipment_ids),
                     RepairCaseEquipment.element_equipment_id.in_(equipment_ids),
@@ -449,9 +349,11 @@ class EquipmentService:
                     RepairCaseEquipment.new_element_equipment_id.in_(equipment_ids),
                 )
             )
+            .order_by(RepairCaseEquipment.id)
             .with_for_update()
             .execution_options(populate_existing=True)
         )
+        changed_centers = set()
         for case in result.scalars():
             changed = False
             for component_field, element_field, supplier_field in (
@@ -478,6 +380,9 @@ class EquipmentService:
                     changed = True
             if changed:
                 case.revision += 1
+                changed_centers.add(case.regional_center_id)
+        if changed_centers:
+            await notify_case_change(session, "loco", *changed_centers)
 
     @staticmethod
     @transactional
@@ -545,7 +450,7 @@ class EquipmentService:
 
         if new_names:
             for name in new_names:
-                malf = await EquipmentService.get_or_create_malfunction(session, name)
+                malf = await get_or_create_malfunction(session, name)
                 await EquipmentService._attach_malfunctions_by_ids(
                     session, eq_id, [malf.id]
                 )

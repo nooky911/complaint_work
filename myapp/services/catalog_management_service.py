@@ -1,24 +1,27 @@
 from sqlalchemy.dialects.postgresql import JSONPATH, insert
 from fastapi import HTTPException
 from sqlalchemy import select, delete, func, or_, cast, Table
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from myapp.database.base import Base
+from myapp.database.query_builders.query_case_builders import numbered_cases
 from myapp.database.transactional import transactional
 from myapp.loco.models.equipment import Equipment, EquipmentMalfunction
 from myapp.train.models.equipment import TrainEquipment, TrainEquipmentMalfunction
 from myapp.models.auxiliaries import Supplier
 from myapp.models.malfunctions import Malfunction
+from myapp.schemas.catalogs import MalfunctionUpdate, SupplierUpdate
 from myapp.models.product_passports import (
     ProductPassportEventItem,
     ProductPassportNode,
     CasePassportLink,
     ProductPassportEvent,
 )
-from myapp.train.models.case_details import TrainCaseDetails
 from myapp.models.repair_case_equipment import RepairCaseEquipment as Case
 from myapp.utils.equipment_hierarchy import inherited_equipment_value
 from myapp.services.reference_service import ReferenceService
 from myapp.services.cache_service import cache
+from myapp.train.services.equipment_service import refresh_case_suppliers as refresh_train_case_suppliers
 
 
 def authorize_catalog(user, direction):
@@ -29,7 +32,7 @@ def authorize_catalog(user, direction):
         or not (
             user.role == "superadmin"
             or user.role == "editor"
-            and user.direction == direction
+            and user.direction in (direction, "both")
             and user.can_manage_equipment
         )
     ):
@@ -54,7 +57,7 @@ async def catalog_data(session, direction):
     link_columns = Base.metadata.tables[link.__tablename__].c
     items = (await session.scalars(select(model).order_by(columns.id))).all()
     by_id = {item.id: item for item in items}
-    references = await ReferenceService.get_case_form_references()
+    references = await ReferenceService.get_common_references()
     links = (
         await session.execute(
             select(link_columns.equipment_id, link_columns.malfunction_id)
@@ -137,57 +140,132 @@ async def save_catalog_item(session, direction, equipment_id, data):
 
             await EquipmentService.refresh_case_suppliers(session, item.id)
         else:
-            equipment = {
-                entry.id: entry
-                for entry in (await session.scalars(select(model))).all()
-            }
-            affected = {item.id}
-            pending = [item.id]
-            while pending:
-                parent_id = pending.pop()
-                for entry in equipment.values():
-                    if (
-                        entry.parent_id == parent_id
-                        and entry.supplier_id is None
-                        and entry.id not in affected
-                    ):
-                        affected.add(entry.id)
-                        pending.append(entry.id)
-            rows = (
-                await session.execute(
-                    select(Case, TrainCaseDetails)
-                    .join(TrainCaseDetails, TrainCaseDetails.case_id == Case.id)
-                    .where(Case.direction == "train")
-                    .with_for_update()
-                    .execution_options(populate_existing=True)
-                )
-            ).all()
-            for case, details in rows:
-                changed = False
-                for fields, supplier_field in (
-                    (("element_id", "component_id", "equipment_id"), "supplier_id"),
-                    (
-                        ("new_element_id", "new_component_id", "new_equipment_id"),
-                        "new_supplier_id",
-                    ),
-                ):
-                    leaf = next(
-                        (
-                            getattr(details, key)
-                            for key in fields
-                            if getattr(details, key)
-                        ),
-                        None,
-                    )
-                    if leaf in affected:
-                        supplier_id = inherited_equipment_value(
-                            leaf, equipment, "supplier_id"
-                        )
-                        if getattr(case, supplier_field) != supplier_id:
-                            setattr(case, supplier_field, supplier_id)
-                            changed = True
-                if changed:
-                    case.revision += 1
+            await refresh_train_case_suppliers(session, item.id)
+    cache.clear_after_commit(session)
+    return dict(id=item.id)
+
+
+@transactional
+async def get_or_create_supplier(
+    session: AsyncSession, name: str
+) -> tuple[Supplier, bool]:
+    """Найти поставщика по имени или создать нового, если его нет"""
+
+    stmt = select(Supplier).where(Supplier.supplier_name == name)
+    supplier = (await session.execute(stmt)).scalar_one_or_none()
+
+    was_created = False
+    if not supplier:
+        supplier = Supplier(supplier_name=name)
+        session.add(supplier)
+        await session.flush()
+        was_created = True
+        cache.clear_after_commit(session)
+
+    return supplier, was_created
+
+
+async def _rename_reference(
+    session: AsyncSession, model, item_id: int, name_field, new_name: str | None,
+    *, not_found: str, name_taken: str,
+):
+    """Переименовывает запись справочника и обновляет кэш после коммита"""
+    item = await session.get(model, item_id)
+    if not item:
+        raise ValueError(not_found)
+
+    if new_name:
+        stmt = select(model).where(name_field == new_name)
+        existing = (await session.execute(stmt)).scalar_one_or_none()
+        if existing and existing.id != item_id:
+            raise ValueError(name_taken)
+        setattr(item, name_field.key, new_name)
+
+    await session.flush()
+    cache.clear_after_commit(session)
+    return item
+
+
+@transactional
+async def update_supplier(
+    session: AsyncSession, supplier_id: int, data: SupplierUpdate
+) -> Supplier:
+    """Редактирует имя Поставщика"""
+    return await _rename_reference(
+        session, Supplier, supplier_id, Supplier.supplier_name, data.supplier_name,
+        not_found=f"Поставщик с ID {supplier_id} не найден",
+        name_taken=f"Поставщик '{data.supplier_name}' уже есть в справочнике",
+    )
+
+
+@transactional
+async def delete_supplier(session: AsyncSession, supplier_id: int) -> bool:
+    """Удаляет справочник с общей проверкой ссылок обоих направлений"""
+    await delete_catalog_reference(session, "suppliers", supplier_id)
+    return True
+
+
+@transactional
+async def get_or_create_malfunction(
+    session: AsyncSession, name: str
+) -> Malfunction:
+    """Найти или создать неисправность"""
+
+    stmt = select(Malfunction).where(Malfunction.defect_name == name)
+    malf = (await session.execute(stmt)).scalar_one_or_none()
+    if not malf:
+        malf = Malfunction(defect_name=name)
+        session.add(malf)
+        await session.flush()
+        cache.clear_after_commit(session)
+    return malf
+
+
+@transactional
+async def update_malfunction(
+    session: AsyncSession, malf_id: int, data: MalfunctionUpdate
+) -> Malfunction:
+    """Редактирует имя неисправности"""
+    return await _rename_reference(
+        session, Malfunction, malf_id, Malfunction.defect_name, data.defect_name,
+        not_found=f"Неисправность с ID {malf_id} не найдена",
+        name_taken=f"Неисправность '{data.defect_name}' уже есть в справочнике",
+    )
+
+
+@transactional
+async def delete_malfunction(session: AsyncSession, malf_id: int) -> bool:
+    """Удаляет справочник с общей проверкой ссылок обоих направлений"""
+    await delete_catalog_reference(session, "malfunctions", malf_id)
+    return True
+
+
+
+@transactional
+async def save_catalog_reference(session, kind, reference_id, name):
+    """Создаёт или переименовывает общий справочник с одним сбросом кэша после записи"""
+    name = name.strip()
+    if not name:
+        raise HTTPException(422, "Введите название")
+    if kind == "suppliers":
+        if reference_id:
+            item = await update_supplier(
+                session, reference_id, SupplierUpdate(supplier_name=name)
+            )
+        else:
+            item, _ = await get_or_create_supplier(session, name)
+    elif reference_id:
+        item = await update_malfunction(
+            session, reference_id, MalfunctionUpdate(defect_name=name)
+        )
+    else:
+        item = await session.scalar(
+            select(Malfunction).where(Malfunction.defect_name == name)
+        )
+        if item is None:
+            item = Malfunction(defect_name=name)
+            session.add(item)
+            await session.flush()
     cache.clear_after_commit(session)
     return dict(id=item.id)
 
@@ -207,19 +285,13 @@ async def delete_catalog_reference(session, kind, reference_id):
         if kind == "suppliers"
         else Case.malfunction_id == reference_id
     )
-    numbered = select(
-        Case.id,
-        Case.direction,
-        func.row_number()
-        .over(partition_by=Case.direction, order_by=Case.id)
-        .label("number"),
-    ).subquery()
+    numbered = numbered_cases()
     cases = (
         await session.execute(
-            select(numbered.c.direction, numbered.c.number)
+            select(Case.direction, numbered.c.display_number)
             .join(Case, Case.id == numbered.c.id)
             .where(condition)
-            .order_by(numbered.c.direction, numbered.c.number)
+            .order_by(Case.direction, numbered.c.display_number)
         )
     ).all()
     if cases:
@@ -361,6 +433,29 @@ async def _insert_malfunction_links(session, link, equipment_id, ids):
             )
         ).all()
     )
+
+
+@transactional
+async def set_catalog_malfunction_link(
+    session, direction, equipment_id, malfunction_id, *, linked: bool
+):
+    """Устанавливает или снимает связь в таблице выбранного направления без дублей"""
+    model, link = catalog_models(direction)
+    if not await session.get(model, equipment_id) or not await session.get(
+        Malfunction, malfunction_id
+    ):
+        raise HTTPException(404, "Запись не найдена")
+    if linked:
+        await _insert_malfunction_links(session, link, equipment_id, [malfunction_id])
+    else:
+        await session.execute(
+            delete(link).where(
+                link.equipment_id == equipment_id, link.malfunction_id == malfunction_id
+            )
+        )
+    await session.flush()
+    cache.clear_after_commit(session)
+    return dict(saved=True)
 
 
 @transactional

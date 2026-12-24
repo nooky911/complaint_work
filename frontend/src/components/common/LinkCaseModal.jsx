@@ -1,10 +1,13 @@
+import { DOCUMENT_LABELS, SEARCH_LABELS } from "../../constants/labels";
 import { useState } from "react";
 import { useLocation } from "react-router-dom";
 import { createPortal } from "react-dom";
 import { Search, X, Copy, FileText, Train } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import api from "../../api/api";
-import { fileApi } from "../../api/files";
+import { attachmentKey, fileApi } from "../../api/files";
+import { formatApiError } from "../../utils/formatters";
+import { CasePagination } from "../shared/CasePagination";
 import { useDebouncedValue } from "../../hooks/useDebounce";
 import { ErrorToast } from "../Toast/ErrorToast";
 
@@ -14,11 +17,14 @@ export const LinkCaseModal = ({
   onSelect,
   currentCaseId,
   currentFiles = [],
+  validateFiles,
 }) => {
   const location = useLocation();
   const direction = location.pathname.startsWith("/train") ? "train" : "loco";
   const [searchTerm, setSearchTerm] = useState("");
-  const debouncedSearch = useDebouncedValue(searchTerm, 400);
+  const [page, setPage] = useState(1);
+  const debouncedSearch = useDebouncedValue(searchTerm.trim(), 400);
+  const waiting = searchTerm.trim() !== debouncedSearch;
   const [isProcessing, setIsProcessing] = useState(false);
   const [toastConfig, setToastConfig] = useState({
     show: false,
@@ -27,45 +33,31 @@ export const LinkCaseModal = ({
     type: "info",
   });
 
-  const { data: cases = [], isLoading } = useQuery({
-    queryKey: ["cases_list_for_link", direction, debouncedSearch],
-    queryFn: async () => {
-      const response = await api.get(
-        direction === "train" ? "/train/cases" : "/cases",
-        {
-          params:
-            direction === "train"
-              ? { search: debouncedSearch, page: 1, limit: 100 }
-              : undefined,
-        },
-      );
-      return Array.isArray(response.data)
-        ? response.data
-        : response.data.items || [];
+  const limit = 50;
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ["cases_list_for_link", direction, debouncedSearch, page],
+    queryFn: async ({ signal }) => {
+      const train = direction === "train";
+      const response = await api.get(train ? "/train/cases" : "/cases/", {
+        signal,
+        params: train
+          ? { search: debouncedSearch, page, limit }
+          : { link_search: debouncedSearch, skip: (page - 1) * limit, limit },
+      });
+      return response.data;
     },
-    enabled: isOpen,
+    enabled: isOpen && !waiting,
     staleTime: 0,
     gcTime: 0,
   });
 
-  // Фильтруем случаи по номеру (display_number) или номеру локомотива
-  const filteredCases = cases.filter((c) => {
-    if (currentCaseId && c.id === currentCaseId) return false;
-
-    if (!debouncedSearch) return true;
-    const term = debouncedSearch.toLowerCase();
-
-    // Поиск именно по визуальному номеру, а не по ID БД
-    return (
-      String(c.display_number || c.id).includes(term) ||
-      String(c.train?.train_number || c.locomotive_number || "")
-        .toLowerCase()
-        .includes(term)
-    );
-  });
+  const filteredCases = (data?.items || []).filter((c) => c.id !== currentCaseId);
+  const totalPages = Math.ceil((data?.total || 0) / limit);
 
   const handleSelectCase = async (selectedCase) => {
+    if (isProcessing) return;
     setIsProcessing(true);
+    setToastConfig((prev) => ({ ...prev, show: false }));
     try {
       const allFiles = await fileApi.getFiles(selectedCase.id);
       const primaryFiles = allFiles.filter((f) => f.category === "primary");
@@ -77,45 +69,46 @@ export const LinkCaseModal = ({
           message: "В выбранном случае нет первичных документов!",
           type: "warning",
         });
-        setIsProcessing(false);
         return;
       }
 
-      let addedCount = 0;
-      for (const file of primaryFiles) {
-        const isAlreadyAttached = currentFiles.some(
-          (cf) =>
-            cf.id === file.id ||
-            cf.existingFileId === file.id ||
-            cf.original_name === file.original_name ||
-            cf.name === file.original_name,
-        );
-
-        if (!isAlreadyAttached) {
-          await onSelect(file.id, file);
-          addedCount++;
-        }
-      }
-
-      if (addedCount === 0) {
+      const attached = new Set(currentFiles.map(attachmentKey));
+      const pending = primaryFiles.filter((file) => {
+        const key = attachmentKey(file);
+        if (attached.has(key)) return false;
+        attached.add(key);
+        return true;
+      });
+      const errors = validateFiles(pending);
+      if (errors.length) {
         setToastConfig({
           show: true,
-          title: "Уже прикреплено",
+          title: "Невозможно прикрепить документы",
+          message: errors.join("; "),
+          type: "warning",
+        });
+        return;
+      }
+
+      if (pending.length === 0) {
+        setToastConfig({
+          show: true,
+          title: DOCUMENT_LABELS.alreadyAttached,
           message: "Все документы из этого случая уже есть в вашем списке.",
           type: "info",
         });
-        setIsProcessing(false);
       } else {
+        for (const file of pending) await onSelect(file.id, file);
         onClose();
       }
     } catch (error) {
-      console.error("Ошибка при получении файлов случая:", error);
       setToastConfig({
         show: true,
         title: "Ошибка",
-        message: "Не удалось загрузить файлы случая.",
+        message: formatApiError(error, "Не удалось прикрепить документы. Повторите попытку."),
         type: "error",
       });
+    } finally {
       setIsProcessing(false);
     }
   };
@@ -131,7 +124,7 @@ export const LinkCaseModal = ({
         message={toastConfig.message}
         type={toastConfig.type}
       />
-      <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+      <div className="fixed inset-0 z-70 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
         <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
           {/* Шапка */}
           <div className="flex items-center justify-between border-b border-gray-200 bg-slate-50 px-6 py-4">
@@ -162,13 +155,15 @@ export const LinkCaseModal = ({
                     : "Поиск по номеру случая или локомотива..."
                 }
                 value={searchTerm}
-                onChange={(e) =>
+                maxLength={direction === "train" ? 10 : 100}
+                onChange={(e) => {
+                  setPage(1);
                   setSearchTerm(
                     direction === "train"
                       ? e.target.value.replace(/\D/g, "")
                       : e.target.value,
-                  )
-                }
+                  );
+                }}
                 className="w-full rounded-lg border border-gray-300 bg-white py-2 pr-4 pl-9 text-sm font-bold text-slate-900 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 focus:outline-none"
               />
             </div>
@@ -176,14 +171,16 @@ export const LinkCaseModal = ({
 
           {/* Список случаев */}
           <div className="custom-scrollbar flex-1 overflow-y-auto p-4">
-            {isLoading ? (
+            {waiting || isLoading ? (
               <div className="flex h-32 items-center justify-center">
                 <div className="h-6 w-6 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent"></div>
               </div>
+            ) : isError ? (
+              <p role="alert" className="p-4 text-sm text-red-600">Не удалось загрузить случаи.</p>
             ) : filteredCases.length === 0 ? (
               <div className="flex h-32 flex-col items-center justify-center text-slate-400">
                 <FileText className="mb-2 h-8 w-8 opacity-50" />
-                <p className="text-sm">Случаи не найдены</p>
+                <p className="text-sm">{SEARCH_LABELS.noCases}</p>
               </div>
             ) : (
               <div className="space-y-2">
@@ -216,6 +213,11 @@ export const LinkCaseModal = ({
               </div>
             )}
           </div>
+          {totalPages > 1 && !waiting && (
+            <div className="flex justify-center border-t border-gray-200">
+              <CasePagination currentPage={page} totalPages={totalPages} onPageChange={setPage} />
+            </div>
+          )}
         </div>
       </div>
     </>,

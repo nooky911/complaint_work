@@ -10,6 +10,13 @@ class AuxiliaryItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class CaseFilterSuggestion(BaseModel):
+    """Поисковый вариант фильтра: исходное значение для точного сравнения и подпись"""
+
+    value: str | int
+    label: str
+
+
 class LocomotiveNumberItem(BaseModel):
     """Вариант выбора номера внутри одной модели"""
 

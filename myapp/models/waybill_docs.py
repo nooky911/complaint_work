@@ -9,7 +9,6 @@ class WaybillDoc(Base):
     """ТТН о передвижении оборудования"""
 
     __tablename__ = "waybill_docs"
-
     __table_args__ = (
         Index("idx_waybill_docs_case_id", "case_id"),
         Index("idx_waybill_ttn_replacement", "ttn_replacement"),

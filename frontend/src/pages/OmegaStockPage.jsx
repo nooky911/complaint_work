@@ -1,7 +1,8 @@
-import { SectionPageHeader } from "../components/shared/SectionPageHeader";
+import { ACTION_LABELS, NAVIGATION_LABELS } from "../constants/labels";
 import { useState } from "react";
 import {
   ArrowDownToLine,
+  ArrowLeft,
   ArrowUpFromLine,
   ChevronDown,
   ChevronLeft,
@@ -11,7 +12,6 @@ import {
   Truck,
   Warehouse,
 } from "lucide-react";
-import { useNavigate, useLocation } from "react-router-dom";
 
 import { StockDocumentTable } from "../components/omegaStock/StockDocumentTable";
 import {
@@ -29,11 +29,6 @@ const ICONS = {
 const PAGE_SIZE = 50;
 
 export default function OmegaStockPage() {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const returnTo = ["/train", "/dashboard"].includes(location.state?.returnTo)
-    ? location.state.returnTo
-    : "/";
   const [kind, setKind] = useState(null);
   const [page, setPage] = useState(1);
   const [expandedDocumentId, setExpandedDocumentId] = useState(null);
@@ -108,13 +103,8 @@ export default function OmegaStockPage() {
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <SectionPageHeader
-        title={selectedType?.title ?? "Склад"}
-        onBack={() => (kind ? selectKind(null) : navigate(returnTo))}
-      />
-
       <div
-        className={`min-h-0 flex-1 overflow-auto bg-gray-50 ${kind ? "px-2 py-6" : "p-6"}`}
+        className={`min-h-0 flex-1 overflow-auto bg-gray-50 ${kind ? "px-2 pb-6" : "px-6 pb-6"}`}
       >
         <div
           className={`mx-auto flex w-full min-w-0 flex-col gap-5 ${
@@ -128,7 +118,7 @@ export default function OmegaStockPage() {
                   <Warehouse className="h-5 w-5" />
                 </div>
                 <div>
-                  <h2 className="text-base font-black text-slate-900">
+                  <h2 className="text-base font-bold text-slate-900">
                     Выберите вид документов
                   </h2>
                   <p className="text-xs text-slate-500">
@@ -149,7 +139,7 @@ export default function OmegaStockPage() {
                       <div className="rounded-lg bg-indigo-50 p-2 text-indigo-600 group-hover:bg-white">
                         <Icon className="h-5 w-5" />
                       </div>
-                      <span className="text-sm font-black text-slate-900">
+                      <span className="text-sm font-bold text-slate-900">
                         {type.title}
                       </span>
                       <span className="text-xs leading-5 text-slate-500">
@@ -164,7 +154,7 @@ export default function OmegaStockPage() {
             <section className="min-w-0 rounded-xl border border-gray-200 bg-white shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
                 <div>
-                  <h2 className="text-sm font-black text-slate-900">
+                  <h2 className="text-sm font-bold text-slate-900">
                     {selectedType.title}
                   </h2>
                   <p className="mt-1 text-xs text-slate-500">
@@ -172,6 +162,14 @@ export default function OmegaStockPage() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => selectKind(null)}
+                    className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    Назад
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -189,7 +187,7 @@ export default function OmegaStockPage() {
                     className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
-                    Сбросить фильтры
+                    {ACTION_LABELS.resetFilters}
                   </button>
                   <button
                     type="button"
@@ -218,26 +216,31 @@ export default function OmegaStockPage() {
                 <form
                   id="stock-content-filter"
                   onSubmit={applyContentFilters}
-                  className="border-b border-slate-200 bg-slate-50 px-5 py-4"
+                  className="border-b border-slate-200 bg-slate-50 px-5 py-3"
                 >
                   <div className="flex flex-col items-center gap-3 lg:flex-row lg:items-end">
                     <div className="grid w-full min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-3 lg:flex-1">
                       {STOCK_ITEM_COLUMNS[kind]
                         .filter((column) => column.filterable)
                         .map((column) => (
-                          <div key={column.key} className="flex min-w-0 flex-col gap-1">
+                          <div
+                            key={column.key}
+                            className="flex min-w-0 flex-col gap-1"
+                          >
                             <StockColumnFilter
                               kind={kind}
                               column={column}
                               filters={filters}
                               contentFilters={contentDraft}
                               contentValues={contentDraft[column.key] ?? []}
-                              onChange={(values) => setContentDraft((current) => {
-                                const next = { ...current };
-                                if (values?.length) next[column.key] = values;
-                                else delete next[column.key];
-                                return next;
-                              })}
+                              onChange={(values) =>
+                                setContentDraft((current) => {
+                                  const next = { ...current };
+                                  if (values?.length) next[column.key] = values;
+                                  else delete next[column.key];
+                                  return next;
+                                })
+                              }
                             />
                           </div>
                         ))}
@@ -246,14 +249,22 @@ export default function OmegaStockPage() {
                       type="submit"
                       className="inline-flex h-9.5 shrink-0 items-center justify-center rounded-lg bg-indigo-600 px-4 text-xs font-bold text-white hover:bg-indigo-700"
                     >
-                      Применить
+                      {ACTION_LABELS.apply}
                     </button>
                   </div>
                 </form>
               )}
 
+              {kind === "outbound" &&
+                (contentOpen || contentFilters.party_number?.length > 0) && (
+                  <p className="px-5 py-2 text-xs text-slate-500">
+                    Поиск по № оборудования ограничен последними 200 накладными
+                    с учётом фильтров таблицы.
+                  </p>
+                )}
+
               {isLoading ? (
-                <div className="flex h-56 items-center justify-center gap-3 text-xs font-black tracking-wider text-slate-400 uppercase">
+                <div className="flex h-56 items-center justify-center gap-3 text-xs font-bold tracking-wider text-slate-400 uppercase">
                   <div className="h-5 w-5 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
                   Загрузка документов...
                 </div>
@@ -288,7 +299,7 @@ export default function OmegaStockPage() {
                       setExpandedDocumentId(null);
                     }}
                     disabled={page === 1}
-                    aria-label="Предыдущая страница"
+                    aria-label={NAVIGATION_LABELS.previousPage}
                     className="rounded-lg p-2 hover:bg-slate-100 disabled:opacity-30"
                   >
                     <ChevronLeft className="h-4 w-4" />
@@ -301,7 +312,7 @@ export default function OmegaStockPage() {
                       setExpandedDocumentId(null);
                     }}
                     disabled={!hasNextPage}
-                    aria-label="Следующая страница"
+                    aria-label={NAVIGATION_LABELS.nextPage}
                     className="rounded-lg p-2 hover:bg-slate-100 disabled:opacity-30"
                   >
                     <ChevronRight className="h-4 w-4" />

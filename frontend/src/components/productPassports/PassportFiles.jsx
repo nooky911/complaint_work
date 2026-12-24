@@ -1,8 +1,10 @@
+import { ACTION_LABELS, FEEDBACK_LABELS } from "../../constants/labels";
 import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Upload, LoaderCircle } from "lucide-react";
 import api from "../../api/api";
 import { useAuth } from "../../context/AuthContext";
+import { canEditDirection } from "../../utils/userSections";
 import { formatApiError } from "../../utils/formatters";
 
 /** Показывает ссылки на сканы экземпляра и загрузку файлов без отдельного окна */
@@ -33,9 +35,7 @@ export function PassportFiles({
   const data = eventId == null ? query.data : context;
   const loading = eventId == null ? query.isLoading : historyLoading;
   const error = eventId == null ? query.isError : historyError;
-  const canEdit =
-    user?.role === "superadmin" ||
-    (user?.role === "editor" && user.direction === (data?.direction || "loco"));
+  const canEdit = canEditDirection(user, data?.direction || "loco");
   const upload = useMutation({
     mutationFn: async (files) => {
       const body = new FormData();
@@ -116,7 +116,7 @@ export function PassportFiles({
         <p role="alert" className="text-red-700">
           Не удалось загрузить файлы{" "}
           <button type="button" onClick={retry} className="underline">
-            Повторить
+            {ACTION_LABELS.retry}
           </button>
         </p>
       )}
@@ -124,7 +124,7 @@ export function PassportFiles({
         <p role="alert" className="text-red-700">
           {data.omega_error}{" "}
           <button type="button" onClick={retry} className="underline">
-            Повторить
+            {ACTION_LABELS.retry}
           </button>
         </p>
       )}
@@ -173,7 +173,7 @@ export function PassportFiles({
             ) : (
               <Upload className="h-3.5 w-3.5" />
             )}
-            {upload.isPending ? "Загрузка…" : "Добавить скан паспорта"}
+            {upload.isPending ? FEEDBACK_LABELS.loading : "Добавить скан паспорта"}
           </label>
         </div>
       )}

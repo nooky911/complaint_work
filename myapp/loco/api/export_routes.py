@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myapp.database.base import get_db
 from myapp.models.user import User
 from myapp.auth.dependencies import require_viewer_or_higher
-from myapp.schemas import CaseFilterParams
+from myapp.loco.schemas.filters import CaseFilterParams
 from myapp.loco.services.export_service import ExportService
 from myapp.utils.file_helpers import handle_file_not_found
 
@@ -21,9 +21,7 @@ async def export_cases_to_excel(
 ):
     """Генерация и скачивание Excel-файла с учетом примененных фильтров"""
     try:
-        file_stream, encoded_filename = await ExportService.get_cases_export_stream(
-            session, params
-        )
+        file_stream, encoded_filename = await ExportService.get_cases_export_stream(session, params, _user.id)
 
         return StreamingResponse(
             file_stream,

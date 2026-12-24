@@ -1,10 +1,14 @@
+import asyncio
+import hashlib
 from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select
 
-from myapp.services.user_access_service import lock_case_for_change
+from myapp.services.case_events import notify_case_change
+from myapp.services.case_lock_service import lock_case_for_change
 from myapp.database.transactional import transactional
-from myapp.validators.file_validator import FileValidator, MAX_CASE_SIZE, MAX_FILE_SIZE
+from myapp.validators.file_validator import FileValidator, MAX_FILE_SIZE, HEADER_SIZE
+from myapp.services.files.file_management_service import FileManagementService
 from myapp.services.storage_service import StorageService
 from myapp.models.case_files import (
     CaseFile,
@@ -18,11 +22,13 @@ class FileUploadService:
     """Сервис для загрузки файлов"""
 
     @staticmethod
-    async def _get_total_case_size(session: AsyncSession, case_id: int) -> int:
-        """Получить общий размер файлов случая"""
-        stmt = select(func.sum(CaseFile.size_bytes)).where(CaseFile.case_id == case_id)
-        result = await session.execute(stmt)
-        return result.scalar() or 0
+    def _same_content(record: CaseFile, digest: bytes) -> bool:
+        """При повторе после потери ответа имя и размер сами по себе недостаточны"""
+        path = StorageService.get_full_path(record)
+        if not path.is_file() or path.stat().st_size != record.size_bytes:
+            return False
+        with path.open("rb") as source:
+            return hashlib.file_digest(source, "sha256").digest() == digest
 
     @staticmethod
     async def _process_single_file(
@@ -41,6 +47,7 @@ class FileUploadService:
             case_id, category, stored_name, related_field, direction=direction
         )
 
+        await FileManagementService.lock_path(session, relative_file_path)
         try:
             # Сохранение файла на сервер
             await StorageService.save_file_to_disk(file, relative_file_path)
@@ -59,10 +66,11 @@ class FileUploadService:
 
             session.add(case_file)
             await session.flush()
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             StorageService.get_full_path(relative_file_path).unlink(missing_ok=True)
             raise
 
+        FileManagementService.schedule_cleanup(session, case_file, after_rollback=True)
         return case_file
 
     @staticmethod
@@ -87,68 +95,70 @@ class FileUploadService:
         category: FileCategory,
         files: list[UploadFile],
         related_field: WarrantyDocumentField | WaybillDocumentField | None = None,
+        *,
+        skip_existing: bool = False,
+        notify: bool = True,
     ) -> list[CaseFile]:
-        """Загрузка нескольких файлов"""
-        if related_field == "" or related_field == "string":
-            related_field = None
-
+        """Не дублирует сохранённые файлы; при составной записи событие отправляет её сервис"""
         case = await lock_case_for_change(session, case_id)
-        if not case:
-            raise ValueError(f"Случай с ID {case_id} не найден")
+        FileValidator.validate_attachment(category, related_field)
+        existing = []
+        if skip_existing:
+            existing = (await session.scalars(
+                select(CaseFile).where(
+                    CaseFile.case_id == case_id,
+                    CaseFile.category == category,
+                    CaseFile.related_field == related_field,
+                )
+            )).all()
 
-        if (
-            category in (FileCategory.warranty, FileCategory.waybill)
-            and not related_field
-        ):
-            raise ValueError(f"Для категории {category.value} обязателен related_field")
-        if category == FileCategory.primary and related_field is not None:
-            raise ValueError("Для primary файлов related_field должен быть None")
-
-        total_case_size = await FileUploadService._get_total_case_size(session, case_id)
+        reused = []
+        pending = []
         total_new_size = 0
         for file in files:
-            FileValidator.validate_file(file, category)
-            f_size = 0
+            size = 0
+            header = b""
+            digest = hashlib.sha256() if existing else None
             while chunk := await file.read(1024 * 1024):
-                f_size += len(chunk)
-                if f_size > MAX_FILE_SIZE:
+                if not size:
+                    header = chunk[:HEADER_SIZE]
+                size += len(chunk)
+                if size > MAX_FILE_SIZE:
                     raise ValueError("Превышен размер файла")
+                if digest is not None:
+                    digest.update(chunk)
             await file.seek(0)
-            total_new_size += f_size
-
-        if total_case_size + total_new_size > MAX_CASE_SIZE:
-            raise ValueError(
-                f"Превышен общий лимит размера для случая ({MAX_CASE_SIZE // (1024*1024)} МБ)"
-            )
-
-        uploaded_files = []
-
-        try:
-            for file in files:
-                FileValidator.validate_file(file, category)
-
-                case_file = await FileUploadService._process_single_file(
-                    session,
-                    case_id,
-                    category,
-                    file,
-                    related_field,
-                    direction=case.direction,
-                )
-                uploaded_files.append(case_file)
-
-            await session.flush()
-
-            return uploaded_files
-
-        except Exception as e:
-            for case_file in uploaded_files:
-                try:
-                    full_path = StorageService.get_full_path(case_file)
-                    if full_path.exists():
-                        full_path.unlink()
-                except Exception as cleanup_err:
-                    print(
-                        f"Ошибка при удалении файла {case_file.original_name}: {cleanup_err}"
+            file.size = size
+            FileValidator.validate_size(size)
+            FileValidator.validate_content(file.filename, file.content_type, header, category)
+            for record in existing:
+                if (
+                    record.original_name == file.filename
+                    and record.size_bytes == size
+                    and await asyncio.to_thread(
+                        FileUploadService._same_content, record, digest.digest()
                     )
-            raise e
+                ):
+                    reused.append(record)
+                    break
+            else:
+                total_new_size += size
+                pending.append(file)
+
+        if not pending:
+            return reused
+        await FileManagementService.ensure_case_capacity(session, case_id, total_new_size)
+        uploaded_files = []
+        for file in pending:
+            case_file = await FileUploadService._process_single_file(
+                session,
+                case_id,
+                category,
+                file,
+                related_field,
+                direction=case.direction,
+            )
+            uploaded_files.append(case_file)
+        if notify:
+            await notify_case_change(session, case.direction, case.regional_center_id)
+        return reused + uploaded_files

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from functools import wraps
 from typing import Any, Callable
@@ -5,6 +6,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 
 logger = logging.getLogger(__name__)
+
+
+async def _run_callbacks(callbacks) -> None:
+    """Ошибки очистки не меняют результат уже завершённой транзакции"""
+    for callback in callbacks:
+        try:
+            await callback()
+        except Exception:
+            logger.exception("Не удалось выполнить действие после завершения транзакции")
 
 
 def transactional(func) -> Callable[..., Any]:
@@ -29,24 +39,20 @@ def transactional(func) -> Callable[..., Any]:
             result = await func(*args, **kwargs)
             if depth == 0:
                 await session.commit()
-        except Exception:
+                session.info.pop("after_rollback", None)
+        except (Exception, asyncio.CancelledError):
             if depth == 0:
                 session.info.pop("after_commit", None)
+                cleanup = session.info.pop("after_rollback", [])
                 await session.rollback()
+                await _run_callbacks(cleanup)
                 logger.exception("Ошибка транзакции в %s", func.__name__)
             raise
         finally:
             session.info["transactional_depth"] = depth
 
         if depth == 0:
-            for callback in session.info.pop("after_commit", []):
-                try:
-                    await callback()
-                except Exception:
-                    # Данные уже сохранены, поэтому ошибку отложенного действия записываем без отката
-                    logger.exception(
-                        "Не удалось выполнить действие после сохранения изменений"
-                    )
+            await _run_callbacks(session.info.pop("after_commit", []))
         return result
 
     return wrapper

@@ -25,6 +25,7 @@ export const readSavedFilters = (storageKey) => {
             : [],
         ];
       }
+      if (initial === null) return [key, value === true ? true : null];
       if (typeof initial === "number") {
         return [
           key,

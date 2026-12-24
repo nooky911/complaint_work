@@ -1,4 +1,5 @@
 import api from "./api";
+import { downloadBlobResponse, rethrowDownloadError } from "./files.js";
 
 export const getProductPassportModels = async (direction = "loco") => {
   const response = await api.get("/product-passports/models", {
@@ -28,23 +29,8 @@ export const getProductPassport = async (passportId) => {
 };
 
 export const exportProductPassport = async (passportId) => {
-  const response = await api.get(`/product-passports/${passportId}/export`, {
-    responseType: "blob",
-  });
-  const disposition = response.headers["content-disposition"];
-  const match = disposition?.match(/filename\*=utf-8''([^;]+)/i);
-  const filename = match
-    ? decodeURIComponent(match[1])
-    : `Паспорт_${passportId}.xlsx`;
-  const url = window.URL.createObjectURL(response.data);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
-  }
+  const response = await api
+    .get(`/product-passports/${passportId}/export`, { responseType: "blob" })
+    .catch(rethrowDownloadError);
+  downloadBlobResponse(response, `Паспорт_${passportId}.xlsx`);
 };

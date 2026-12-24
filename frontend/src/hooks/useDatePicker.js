@@ -6,8 +6,10 @@ import {
   normalizeDateForInput,
 } from "../utils/formatters";
 import { isValidDate } from "../utils/validators";
+import { useBusinessDate } from "./useBusinessDate";
 
 export const useDatePicker = (value, onChange, allowFuture = false) => {
+  const today = useBusinessDate();
   const inputRef = useRef(null);
   const [cursorPos, setCursorPos] = useState(null);
 
@@ -18,6 +20,7 @@ export const useDatePicker = (value, onChange, allowFuture = false) => {
   }, [cursorPos, value]);
 
   const handleKeyDown = (e) => {
+    if (e.ctrlKey || e.metaKey) return;
     const isNumber = /^\d$/.test(e.key);
     const isControlKey = [
       "Backspace",
@@ -36,11 +39,27 @@ export const useDatePicker = (value, onChange, allowFuture = false) => {
     }
   };
 
+  const applyFullDate = (text) => {
+    const display = normalizeDateForInput(text);
+    if (!/^\d{2}\.\d{2}\.\d{4}$/.test(display)) return false;
+    onChange(formatToDB(display) || display);
+    setCursorPos(display.length);
+    return true;
+  };
+
+  const handlePaste = (e) => {
+    // Полная дата из буфера заменяет маску целиком, даже без выделения.
+    e.preventDefault();
+    applyFullDate(e.clipboardData.getData("text/plain").trim());
+  };
+
   const handleTextChange = (e) => {
     const input = e.target;
     const newValue = input.value;
     const selectionStart = input.selectionStart;
     const displayValue = normalizeDateForInput(value);
+
+    if (applyFullDate(newValue)) return;
 
     if (newValue === "") {
       onChange(DATE_MASK);
@@ -91,13 +110,15 @@ export const useDatePicker = (value, onChange, allowFuture = false) => {
   const hasAnyDigits = /\d/.test(displayValue);
   const hasError =
     hasAnyDigits &&
-    (displayValue.includes("_") || !isValidDate(displayValue, !allowFuture));
+    (displayValue.includes("_") || !isValidDate(displayValue, !allowFuture, today));
 
   return {
+    today,
     inputRef,
     cursorPos,
     setCursorPos,
     handleKeyDown,
+    handlePaste,
     handleTextChange,
     displayValue,
     hasError,

@@ -1,6 +1,6 @@
-import { PassportReplacementRows } from "../../loco/equipment/components/PassportEquipmentFields";
-import { SHARED_LABELS } from "../../constants/labels";
-import { PassportCorrectionButton } from "../../components/productPassports/PassportPositionHistory";
+import { PassportReplacementRows } from "../../components/equipment/PassportCaseEquipment";
+import { ACTION_LABELS, PASSPORT_LABELS, REPAIR_FIELDS_LABELS, SHARED_LABELS } from "../../constants/labels";
+import { PassportCorrectionButton } from "../../components/productPassports/PassportCorrection";
 import { formatToDB } from "../../utils/formatters";
 import { PassportSelectionGroup } from "../../components/equipment/PassportSelectionGroup";
 import { MultiSelectField } from "../../components/inputs/index.jsx";
@@ -35,7 +35,7 @@ export function TrainEquipmentEditor({
     levels,
   } = equipment;
   return (
-    <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-200/50 p-3 shadow-sm">
+    <div className="space-y-3">
       {!data.passport_id || !data.train.wagon_node_ids.length ? (
         <p className="text-xs text-slate-500">
           Выберите вагон для выбора оборудования из паспорта
@@ -44,7 +44,7 @@ export function TrainEquipmentEditor({
         <p role="alert" className="text-xs text-red-700">
           Не удалось загрузить состав паспорта{" "}
           <button type="button" onClick={retryPassport} className="underline">
-            Повторить
+            {ACTION_LABELS.retry}
           </button>
         </p>
       ) : classifierLoading ? (
@@ -67,9 +67,9 @@ export function TrainEquipmentEditor({
           }
         />
         {[
-          ["Оборудование", "equipment_id", 2],
-          ["Компонент", "component_id", 3],
-          ["Элемент", "element_id", 4],
+          [SHARED_LABELS.equipment, "equipment_id", 2],
+          [REPAIR_FIELDS_LABELS.component, "component_id", 3],
+          [REPAIR_FIELDS_LABELS.element, "element_id", 4],
         ].map(([label, key, level]) => (
           <EquipmentLevelSelector
             key={key}
@@ -118,6 +118,7 @@ export function TrainEquipmentEditor({
                   return (
                     <div key={wagonId} className="space-y-2">
                       <MultiSelectField
+                        error={showError && selectedIds.length === 0}
                         label={
                           equipment.wagonNames.get(wagonId) || "Выбранный вагон"
                         }
@@ -137,7 +138,7 @@ export function TrainEquipmentEditor({
                             role,
                           )
                         }
-                        placeholder="Выберите заводские номера"
+                        placeholder={PASSPORT_LABELS.selectSerialNumbers}
                         allowClear
                       />
                       {selectedIds.length === 1 && optionIds.has(selectedIds[0]) && (
@@ -178,10 +179,11 @@ export function TrainEquipmentEditor({
         (id) => !equipment.matchingNodes.some((node) => node.id === id),
       ) && (
         <p role="alert" className="text-xs text-amber-800">
-          Состав паспорта изменился. Выберите актуальный тип и экземпляр.
+          {PASSPORT_LABELS.compositionChanged}
         </p>
       )}
       <EquipmentFields
+        showError={showError}
         mode="old"
         managedRoles={managedRoles}
         wagonContexts={equipment.equipmentContexts}
@@ -189,7 +191,6 @@ export function TrainEquipmentEditor({
         currentData={data}
         updateField={update}
         isEditing={editing}
-        passportQuery={{}}
       />
       <EquipmentMalfunctionSelector
         errorMalfunction={showError && validation?.isMalfunctionMissing}
@@ -205,8 +206,9 @@ export function TrainEquipmentEditor({
 /** Показывает установленную замену на выбранном поездном уровне */
 export function TrainReplacementEditor({ form, equipment }) {
   const { data, update } = form;
-  const { replacementKey, replacementQuery, source, prettyEquipment, train } =
-    equipment;
+  const {
+    replacementKey, replacementQuery, usesPassportReplacement, source, prettyEquipment, train,
+  } = equipment;
   return (
     replacementKey && (
       <div className="space-y-3">
@@ -214,10 +216,10 @@ export function TrainReplacementEditor({ form, equipment }) {
           index={data.repair_type_id}
           label={
             source?.level === 2
-              ? "Оборудование"
+              ? SHARED_LABELS.equipment
               : source?.level === 3
-                ? "Компонент"
-                : "Элемент"
+                ? REPAIR_FIELDS_LABELS.component
+                : REPAIR_FIELDS_LABELS.element
           }
           value={data.train[replacementKey]}
           options={prettyEquipment.filter(
@@ -228,7 +230,7 @@ export function TrainReplacementEditor({ form, equipment }) {
           )}
           onChange={(value) => train(replacementKey, value)}
         />
-        {data.train.passport_node_ids.length ? (
+        {usesPassportReplacement ? (
           <PassportReplacementRows
             data={{ ...data, direction: "train" }}
             updateField={update}
@@ -243,7 +245,6 @@ export function TrainReplacementEditor({ form, equipment }) {
             currentData={data}
             updateField={update}
             isEditing
-            passportQuery={{}}
           />
         )}
       </div>

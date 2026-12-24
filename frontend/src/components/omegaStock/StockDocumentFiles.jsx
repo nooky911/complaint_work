@@ -1,3 +1,4 @@
+import { ACTION_LABELS, DOCUMENT_LABELS } from "../../constants/labels";
 import { FileText } from "lucide-react";
 import { omegaStockFileUrl } from "../../api/omegaStock";
 import { useOmegaStockFiles } from "../../hooks/api/useOmegaStockApi";
@@ -11,13 +12,13 @@ export function StockDocumentFiles({ kind, documentId }) {
     refetch,
   } = useOmegaStockFiles(kind, documentId);
   if (isPending)
-    return <p className="text-sm text-slate-600">Загрузка файлов...</p>;
+    return <p className="text-sm text-slate-600">{DOCUMENT_LABELS.uploading}</p>;
   if (isError)
     return (
       <p role="alert" className="text-sm text-red-700">
         Не удалось загрузить файлы{" "}
         <button type="button" onClick={() => refetch()} className="underline">
-          Повторить
+          {ACTION_LABELS.retry}
         </button>
       </p>
     );

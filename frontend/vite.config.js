@@ -11,11 +11,11 @@ export default defineConfig({
     },
   },
   server: {
-    host: true,
+    host: "127.0.0.1",
     port: 5173,
     proxy: {
-      '/api': {
-        target: 'http://fastapi_app:8000',
+      "/api": {
+        target: "http://localhost:8000",
         changeOrigin: true,
       },
     },

@@ -1,68 +1,70 @@
 from datetime import date
-from sqlalchemy import select, func, cast, String, or_
-from sqlalchemy.orm import aliased
+
 from fastapi import HTTPException
+from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy.orm import aliased
 
+from myapp.database.query_builders.case_control_queries import controlled_by
+from myapp.database.query_builders.expressions import regional_center_access_key
+from myapp.database.query_builders.query_case_builders import numbered_cases
 from myapp.models.repair_case_equipment import RepairCaseEquipment as Case
-from myapp.models.auxiliaries import RegionalCenter
 from myapp.models.warranty_work import WarrantyWork
-from myapp.loco.services.case_filter_service import CaseFilterService
 
-BASIC = {
-    "fault_date": "Дата неисправности",
-    "locomotive_number": "Номер локомотива",
-    "section_mask": "Секции",
-    "mileage": "Пробег",
-    "component_quantity": "Количество",
-    "element_quantity": "Количество элементов",
-    "new_component_quantity": "Количество установленных компонентов",
-    "new_element_quantity": "Количество установленных элементов",
-    "element_manufacture_date_new": "Дата изготовления установленного элемента",
-    "component_serial_number_old": "Заводской номер",
-    "component_manufacture_date_old": "Дата изготовления",
-    "element_serial_number_old": "Номер элемента",
-    "element_manufacture_date_old": "Дата изготовления элемента",
-    "notes": "Примечание",
-    "component_serial_number_new": "Номер установленного компонента",
-    "component_manufacture_date_new": "Дата изготовления установленного компонента",
-    "element_serial_number_new": "Номер установленного элемента",
-}
-RELATIONS = {
-    "supplier": "Поставщик",
-    "regional_center": "РЦ",
-    "locomotive_model": "Модель",
-    "component_equipment": "Оборудование",
-    "element_equipment": "Элемент",
-    "malfunction": "Неисправность",
-    "fault_discovered_at": "Выявлено при",
-    "repair_type": "Тип ремонта",
-    "performed_by": "Кем устранено",
-    "equipment_owner": "Владелец оборудования",
-    "destination": "Демонтированное оборудование подлежит",
-    "new_component_equipment": "Установленный компонент",
-    "new_element_equipment": "Установленный элемент",
-}
-WARRANTY = {
-    "notification_number": "№ уведомления",
-    "notification_date": "Дата уведомления",
-    "re_notification_number": "№ повторного уведомления",
-    "re_notification_date": "Дата повторного уведомления",
-    "response_letter_number": "№ ответа",
-    "response_letter_date": "Дата ответа",
-    "claim_act_number": "№ РА",
-    "claim_act_date": "Дата РА",
-    "work_completion_act_number": "№ АВР",
-    "work_completion_act_date": "Дата АВР",
-    "research_document": "Акт исследования",
-}
-SUMMARIES = {
-    "notification_summary": "Содержание уведомления",
-    "response_summary": "Содержание ответа",
-    "decision_summary": "Решение",
-    "research_status": "Результат исследования",
-    "investigation_reason": "Причина неисправности",
-}
-LABELS = {"display_number": "№", **RELATIONS, **BASIC, **WARRANTY, **SUMMARIES}
+BASIC_FIELDS = (
+    "fault_date",
+    "locomotive_number",
+    "section_mask",
+    "mileage",
+    "component_quantity",
+    "element_quantity",
+    "new_component_quantity",
+    "new_element_quantity",
+    "element_manufacture_date_new",
+    "component_serial_number_old",
+    "component_manufacture_date_old",
+    "element_serial_number_old",
+    "element_manufacture_date_old",
+    "notes",
+    "component_serial_number_new",
+    "component_manufacture_date_new",
+    "element_serial_number_new",
+)
+RELATION_FIELDS = (
+    "supplier",
+    "regional_center",
+    "locomotive_model",
+    "component_equipment",
+    "element_equipment",
+    "malfunction",
+    "fault_discovered_at",
+    "repair_type",
+    "performed_by",
+    "equipment_owner",
+    "destination",
+    "new_component_equipment",
+    "new_element_equipment",
+)
+WARRANTY_FIELDS = (
+    "notification_number",
+    "notification_date",
+    "re_notification_number",
+    "re_notification_date",
+    "response_letter_number",
+    "response_letter_date",
+    "claim_act_number",
+    "claim_act_date",
+    "work_completion_act_number",
+    "work_completion_act_date",
+    "research_document",
+)
+SUMMARY_FIELDS = (
+    "notification_summary",
+    "response_summary",
+    "decision_summary",
+    "research_status",
+    "investigation_reason",
+)
+FILTER_FIELDS = ("display_number", *RELATION_FIELDS, *BASIC_FIELDS, *WARRANTY_FIELDS, *SUMMARY_FIELDS)
 
 
 def join_named_relations(stmt, fields, source, keys):
@@ -80,19 +82,17 @@ def join_named_relations(stmt, fields, source, keys):
 
 def query_for(user):
     """Строит выборку только разрешённых колонок и РЦ"""
-    numbered = CaseFilterService._numbered_cases()
+    numbered = numbered_cases("loco")
     fields = {"id": Case.id, "display_number": numbered.c.display_number}
-    fields.update({key: getattr(Case, key) for key in BASIC})
+    fields.update({key: getattr(Case, key) for key in BASIC_FIELDS})
     stmt = select().select_from(Case).join(numbered, numbered.c.id == Case.id)
-    stmt = join_named_relations(stmt, fields, Case, RELATIONS)
+    stmt = join_named_relations(stmt, fields, Case, RELATION_FIELDS)
     stmt = stmt.outerjoin(WarrantyWork, WarrantyWork.case_id == Case.id)
-    fields.update({key: getattr(WarrantyWork, key) for key in WARRANTY})
-    stmt = join_named_relations(stmt, fields, WarrantyWork, SUMMARIES)
+    fields.update({key: getattr(WarrantyWork, key) for key in WARRANTY_FIELDS})
+    stmt = join_named_relations(stmt, fields, WarrantyWork, SUMMARY_FIELDS)
     stmt = stmt.where(
         Case.regional_center.has(
-            func.regexp_replace(
-                RegionalCenter.regional_center_name, r"^РЦ\s*([0-9]+).*$", r"\1"
-            ).in_(user.allowed_rc_names)
+            regional_center_access_key().in_(user.allowed_rc_names)
         )
     )
     return (
@@ -101,9 +101,15 @@ def query_for(user):
     )
 
 
-def apply_filters(stmt, fields, filters):
+def apply_filters(stmt, fields, filters, user_id: int | None = None):
     """Применяет разрешённые фильтры общего Dashboard внутри доступных РЦ"""
     for key, values in filters.items():
+        if key == "on_control":
+            if values is True:
+                stmt = stmt.where(controlled_by(user_id))
+            elif values is not False and values is not None:
+                raise HTTPException(422, "Недопустимый фильтр")
+            continue
         if values in (None, "", 0, []):
             continue
         if key in ("date_from", "date_to"):
@@ -145,16 +151,61 @@ def apply_filters(stmt, fields, filters):
 async def list_cases(session, user, filters, page, size, sort_order="desc"):
     """Фильтрует разрешённые записи до подсчёта и пагинации"""
     stmt, fields = query_for(user)
-    stmt = apply_filters(stmt, fields, filters)
+    stmt = apply_filters(stmt, fields, filters, user.id)
     total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
     order = Case.id.asc() if sort_order == "asc" else Case.id.desc()
     items = (
         (
             await session.execute(
-                stmt.order_by(order).offset((page - 1) * size).limit(size)
+                stmt.add_columns(controlled_by(user.id).label("on_control"))
+                .order_by(order)
+                .offset((page - 1) * size)
+                .limit(size)
             )
         )
         .mappings()
         .all()
     )
     return {"items": [dict(row) for row in items], "total": total}
+
+
+async def filter_options(session, user, filters):
+    """Формирует справочники и варианты только из отфильтрованных строк доступных РЦ"""
+    stmt, fields = query_for(user)
+    stmt = apply_filters(stmt, fields, filters, user.id)
+    # Один запрос вместо отдельного обращения к БД для каждой колонки
+    rows = (await session.execute(stmt)).mappings().all()
+    result = {
+        key: sorted({row[key] for row in rows}, key=lambda v: str(v or ""))
+        for key in FILTER_FIELDS
+        if key != "supplier"
+    }
+    references = {}
+    for key in {*RELATION_FIELDS, *SUMMARY_FIELDS} - {"supplier"}:
+        pairs = {
+            (row[f"{key}_id"], row[key]) for row in rows if row[f"{key}_id"] is not None
+        }
+        references[key] = [
+            {"id": ident, "name": name}
+            for ident, name in sorted(pairs, key=lambda pair: str(pair[1] or ""))
+        ]
+    return {"options": result, "references": references}
+
+
+async def display_numbers(session, user, search):
+    """Ищет разрешённые номера по префиксу, не меняя сквозную нумерацию"""
+    stmt, fields = query_for(user)
+    stmt = (
+        stmt.with_only_columns(fields["display_number"])
+        .where(cast(fields["display_number"], String).startswith(search))
+        .order_by(fields["display_number"].desc())
+        .limit(50)
+    )
+    return list((await session.scalars(stmt)).all())
+
+
+async def get_case(session, user, case_id):
+    """Возвращает только разрешённые поля доступной карточки"""
+    stmt, _ = query_for(user)
+    row = (await session.execute(stmt.where(Case.id == case_id))).mappings().first()
+    return dict(row) if row is not None else None

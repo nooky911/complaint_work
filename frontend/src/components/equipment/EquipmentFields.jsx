@@ -4,9 +4,9 @@ import {
 } from "../../utils/formatters";
 import { useState } from "react";
 
-import { PassportEquipmentSelector } from "../../loco/equipment/components/PassportEquipmentFields.jsx";
+
 import { EditableField } from "../inputs/index.jsx";
-import { SECTIONS_CONFIG } from "../../constants/sections_mask";
+import { activeSections } from "../../constants/sections_mask";
 import { REPAIR_FIELDS_LABELS } from "../../constants/labels.js";
 import {
   MANUFACTURE_DATE_ERROR,
@@ -20,18 +20,13 @@ export const EquipmentFields = ({
   currentData,
   updateField,
   isEditing,
-  passportQuery,
-  managedRoles: suppliedManagedRoles,
+  passportSelector = null,
+  loadingPassport = false,
+  showError = false,
+  managedRoles = [],
   wagonContexts,
 }) => {
-  const hasPassport =
-    mode === "old" &&
-    !!(currentData?.passport_id && currentData?.component_equipment_id);
-  const managedRoles =
-    suppliedManagedRoles ??
-    (hasPassport ? passportQuery.data?.required_roles || [] : []);
-  const loadingPassport =
-    hasPassport && (!passportQuery.data || passportQuery.isError);
+
   const [rejectedDates, setRejectedDates] = useState({});
 
   const rId = Number(
@@ -53,7 +48,7 @@ export const EquipmentFields = ({
 
   const sections = wagonContexts
     ? wagonContexts.map(({ section, section_name }) => ({ bit: section, label: section_name }))
-    : SECTIONS_CONFIG.filter(({ bit }) => currentData?.section_mask & bit);
+    : activeSections(currentData?.section_mask);
   const manualItems = currentData?.manual_faulty_items || [];
 
   const renderRole = (role, disabled) => {
@@ -150,6 +145,7 @@ export const EquipmentFields = ({
                     onChange={(next) => change("quantity", next)}
                     isEditing={isEditing}
                     type="number"
+                    error={showError && old && role === "component" && Number(section && !row ? 1 : value("quantity")) < 1}
                     isDisabled={disabled}
                   />
                 </div>
@@ -187,26 +183,15 @@ export const EquipmentFields = ({
   };
 
   if (
-    !hasPassport &&
+    !passportSelector &&
     (!showComponent || loadingPassport || managedRoles.includes("component")) &&
     (!showElement || loadingPassport || managedRoles.includes("element"))
   )
     return null;
 
   return (
-    <div className="space-y-3 pt-2">
-      {hasPassport &&
-        (currentData?.section_mask ? (
-          <PassportEquipmentSelector
-            data={currentData}
-            updateField={updateField}
-            query={passportQuery}
-          />
-        ) : (
-          <p className="text-xs text-slate-500">
-            Выберите секцию, чтобы увидеть оборудование из паспорта
-          </p>
-        ))}
+    <div className={`space-y-3 ${mode === "new" ? "pt-2" : ""}`}>
+      {passportSelector}
       {showComponent &&
         !loadingPassport &&
         !managedRoles.includes("component") &&

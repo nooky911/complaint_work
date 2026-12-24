@@ -1,17 +1,20 @@
 from sqlalchemy import (
     Boolean,
+    Uuid,
     Integer,
     String,
     Date,
     Text,
     ForeignKey,
+    CheckConstraint,
     TIMESTAMP,
     text,
     Index,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship, Mapped, mapped_column
-from datetime import date, datetime
+from datetime import date, datetime, timezone
+from uuid import UUID
 
 from myapp.database.base import Base
 from myapp.constants.case_lock import lock_expires_at
@@ -25,8 +28,38 @@ class RepairCaseEquipment(Base):
     def lock_expires_at(self):
         return lock_expires_at(self.locked_at)
 
+    @property
+    def display_editor_id(self):
+        if self._has_last_editor:
+            return self.last_edited_by_id
+        if self.created_by_id is not None or self.created_by_name is not None:
+            return self.created_by_id
+        return self.user_id
+
+    @property
+    def display_editor_name(self):
+        return self.last_edited_by_name if self._has_last_editor else self.created_by_name
+
+    @property
+    def _has_last_editor(self):
+        return (
+            self.last_edited_by_id is not None
+            or self.last_edited_by_name is not None
+            or self.last_edited_at is not None
+        )
+
+    def record_edit(self, actor):
+        """Сохраняет автора правки независимо от команды и создателя случая"""
+        self.last_edited_by_id = actor.id
+        self.last_edited_by_name = actor.full_name or actor.login
+        self.last_edited_at = datetime.now(timezone.utc)
+
     # Индексы для оптимизации фильтров
     __table_args__ = (
+        CheckConstraint(
+            "edit_team_id IS NULL OR direction = 'loco'",
+            name="ck_case_edit_team_membership",
+        ),
         Index("idx_repair_case_equipment_malfunction_id", "malfunction_id"),
         Index(
             "idx_repair_case_equipment_equipment_combo",
@@ -65,6 +98,14 @@ class RepairCaseEquipment(Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     created_by_name: Mapped[str | None] = mapped_column(Text)
+    last_edited_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    last_edited_by_name: Mapped[str | None] = mapped_column(Text)
+    last_edited_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    edit_team_id: Mapped[int | None] = mapped_column(
+        ForeignKey("case_edit_teams.id", ondelete="RESTRICT"), index=True
+    )
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     passport_selection_key: Mapped[str | None] = mapped_column(String(64))
 
@@ -149,6 +190,7 @@ class RepairCaseEquipment(Base):
 
     locked_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     locked_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    lock_token: Mapped[UUID | None] = mapped_column(Uuid)
 
     # Отношения
     regional_center: Mapped["RegionalCenter"] = relationship(

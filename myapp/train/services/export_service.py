@@ -3,45 +3,23 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from sqlalchemy import select, func
+from sqlalchemy import select
 
-from myapp.database.query_builders.query_case_builders import load_detail_relations
-from myapp.loco.services.export_service import ExportService
-from myapp.services.omega_services.passport_case_service import PassportCaseService
+from myapp.services.case_workbook import CaseWorkbook
+from myapp.services.passports.passport_case_service import PassportCaseService
 from myapp.models.repair_case_equipment import RepairCaseEquipment as Case
-from myapp.models.product_passports import ProductPassportNode
-from myapp.train.models.case_details import TrainCaseDetails
 from myapp.train.models.train_models import TrainModel
 from myapp.train.models.equipment import TrainEquipment
-from myapp.train.services.filter_service import apply_train_filters
+from myapp.train.services.filter_service import train_case_query
+from myapp.train.services.passport_selection_service import load_wagon_names
 
 
-async def export_train_cases(session, filters, sort_order="desc", search=""):
-    """Выгружает все отфильтрованные поездные случаи в поездной шаблон"""
-    numbered = (
-        select(Case.id, func.row_number().over(order_by=Case.id).label("number"))
-        .where(Case.direction == "train")
-        .cte("export_train_numbers")
+async def export_train_cases(session, filters, search="", user_id: int | None = None):
+    """Выгружает отфильтрованные поездные случаи от старых к новым"""
+    stmt = train_case_query(filters, "asc", search, user_id).order_by(None).order_by(
+        Case.date_recorded.asc(), Case.id.asc()
     )
-    stmt = (
-        select(Case, TrainCaseDetails, numbered.c.number)
-        .join(TrainCaseDetails, TrainCaseDetails.case_id == Case.id)
-        .join(numbered, numbered.c.id == Case.id)
-    )
-    stmt = apply_train_filters(stmt, filters)
-    if search:
-        stmt = stmt.where(numbered.c.number == int(search))
-    rows = (
-        (
-            await session.execute(
-                stmt.options(*load_detail_relations()).order_by(
-                    Case.id.asc() if sort_order == "asc" else Case.id.desc()
-                )
-            )
-        )
-        .unique()
-        .all()
-    )
+    rows = (await session.execute(stmt)).unique().all()
     if not rows:
         raise ValueError("Нет данных для экспорта")
     await PassportCaseService.attach_replacements(
@@ -53,15 +31,7 @@ async def export_train_cases(session, filters, sort_order="desc", search=""):
         for m in (await session.scalars(select(TrainModel))).all()
     }
     wagon_ids = {node for _, details, _ in rows for node in details.wagon_node_ids}
-    wagons = dict(
-        (
-            await session.execute(
-                select(ProductPassportNode.id, ProductPassportNode.tree_name).where(
-                    ProductPassportNode.id.in_(wagon_ids)
-                )
-            )
-        ).all()
-    )
+    wagons = await load_wagon_names(session, wagon_ids)
 
     def equipment_view(equipment_id):
         """Подготавливает поездное имя для общего построителя строк"""
@@ -102,7 +72,7 @@ async def export_train_cases(session, filters, sort_order="desc", search=""):
         Path(__file__).resolve().parents[3] / "template_excel/template_train.xlsx"
     )
     stream = await asyncio.to_thread(
-        ExportService.generate_cases_excel, cases, template
+        CaseWorkbook.generate_cases_excel, cases, template
     )
     return stream, urllib.parse.quote(
         f"Выгрузка_поездов_{datetime.now():%d_%m_%Y}.xlsx"

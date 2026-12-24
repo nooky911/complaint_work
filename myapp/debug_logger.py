@@ -1,13 +1,10 @@
 import logging
+import os
 
 
 def setup_debug_logging() -> None:
     logger = logging.getLogger("fastapi")
     logger.setLevel(logging.DEBUG)
-
-    # Файловый handler
-    fh = logging.FileHandler("fastapi_debug.log")
-    fh.setLevel(logging.DEBUG)
 
     # Консольный handler
     ch = logging.StreamHandler()
@@ -16,8 +13,14 @@ def setup_debug_logging() -> None:
     formatter = logging.Formatter(
         "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
     )
-    fh.setFormatter(formatter)
     ch.setFormatter(formatter)
 
-    logger.addHandler(fh)
     logger.addHandler(ch)
+    if path := os.getenv("FASTAPI_DEBUG_LOG"):
+        try:
+            handler = logging.FileHandler(path)
+        except OSError:
+            logger.warning("Файловый журнал недоступен, используется консоль")
+        else:
+            handler.setFormatter(formatter)
+            logger.addHandler(handler)

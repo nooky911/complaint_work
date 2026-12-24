@@ -8,7 +8,7 @@ from myapp.auth.tokens import decode_token
 from myapp.database.base import get_db
 from myapp.models import RepairCaseEquipment
 from myapp.models.user import User
-from myapp.services.file_service import FileService
+from myapp.services.files.file_management_service import FileManagementService
 from myapp.services.user_access_service import UserAccessService
 
 
@@ -66,17 +66,44 @@ async def get_current_user(
     if user.restricted_access:
         allowed = {
             ("GET", "/api/v1/users/me"),
+            ("GET", "/api/v1/case-events"),
+            ("GET", "/api/v1/users/me/case-control"),
+            ("GET", "/api/v1/users/me/task-recipients"),
+            ("GET", "/api/v1/users/me/notifications"),
+            ("POST", "/api/v1/users/me/notifications/read"),
+            ("GET", "/api/v1/users/me/reminders/next"),
+            ("POST", "/api/v1/users/me/reminders/acknowledge"),
+            ("GET", "/api/v1/users/me/task-count"),
+            ("GET", "/api/v1/users/me/case-task-counts"),
             ("POST", "/api/v1/users/me/password"),
             ("POST", "/api/v1/auth/logout"),
         }
         path = request.url.path
+        notes_prefix = "/api/v1/users/me/case-notes/"
+        photo_parts = path.removeprefix(notes_prefix).split("/")
+        case_task_photo_path = (
+            path.startswith(notes_prefix)
+            and len(photo_parts) == 3
+            and photo_parts[0].isdigit()
+            and photo_parts[1] == "task-photos"
+            and photo_parts[2].isdigit()
+        )
         if (request.method, path) not in allowed and not (
-            request.method == "GET" and path.startswith("/api/v1/restricted/cases")
+            (request.method == "GET" and path.startswith("/api/v1/restricted/cases"))
+            or (request.method == "DELETE" and path.startswith("/api/v1/users/me/notifications/")
+                and path.removeprefix("/api/v1/users/me/notifications/").isdigit())
+            or (request.method == "PUT" and path.startswith("/api/v1/users/me/case-control/")
+                and path.removeprefix("/api/v1/users/me/case-control/").isdigit())
+            or (request.method == "GET" and path.startswith("/api/v1/users/me/case-notes/") and path.endswith("/tasks")
+                and path.removeprefix("/api/v1/users/me/case-notes/").removesuffix("/tasks").isdigit())
+            or (request.method == "GET" and case_task_photo_path)
+            or (request.method == "PUT" and path.startswith("/api/v1/users/me/case-notes/")
+                and path.removeprefix("/api/v1/users/me/case-notes/").isdigit())
         ):
             raise HTTPException(403, "Недостаточно прав")
     if request.method not in ("GET", "HEAD", "OPTIONS") and user.role != "superadmin":
         path = request.url.path
-        if path.startswith("/api/v1/train/") and user.direction != "train":
+        if path.startswith("/api/v1/train/") and user.direction not in ("train", "both"):
             raise HTTPException(
                 403, "Недостаточно прав для изменения поездного раздела"
             )
@@ -126,14 +153,14 @@ async def require_can_edit_case(
     if not case:
         return current_user, None
 
-    if current_user.role != "superadmin" and current_user.direction != case.direction:
+    if not UserAccessService.direction_allowed(current_user, case.direction):
         raise HTTPException(403, "Недостаточно прав для изменения чужого раздела")
-    if await UserAccessService.can_edit_owner(session, current_user, case.user_id):
+    if await UserAccessService.can_edit_scoped_case(session, current_user, case):
         return current_user, case
 
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail="Вы можете редактировать только свои случаи или случаи вашего напарника",
+        detail="Вы можете редактировать только свои случаи или случаи своей команды",
     )
 
 
@@ -168,7 +195,7 @@ async def require_can_edit_file_case(
     - напарнику с разрешённым перекрёстным доступом к случаю
     """
     # 1. Найти файл и case_id
-    case_file = await FileService.get_file_by_id(session, file_id)
+    case_file = await FileManagementService.get_file_by_id(session, file_id)
 
     if not case_file:
         raise HTTPException(
@@ -195,11 +222,17 @@ async def require_loco_case(
     _user: Annotated[User, Depends(require_viewer_or_higher)],
 ):
     """Не допускает поездной ID в локомотивные операции и карточки"""
-    case_id = request.path_params.get("case_id")
-    if case_id is not None:
+    raw_case_id = request.path_params.get("case_id")
+    if raw_case_id is not None:
+        try:
+            case_id = int(raw_case_id)
+        except (ValueError, TypeError):
+            raise HTTPException(422, "Некорректный ID случая") from None
+        if case_id <= 0:
+            raise HTTPException(422, "Некорректный ID случая")
         direction = await session.scalar(
             select(RepairCaseEquipment.direction).where(
-                RepairCaseEquipment.id == int(case_id)
+                RepairCaseEquipment.id == case_id
             )
         )
         if direction != "loco":

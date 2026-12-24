@@ -1,76 +1,48 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { FEEDBACK_LABELS } from "../constants/labels";
+import { useState, useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient, useIsMutating } from "@tanstack/react-query";
 
 import { fileApi } from "../api/files";
+import { formatApiError } from "../utils/formatters";
+import { useToast } from "./useToast";
 
 export const useUnifiedFileManagement = (caseId, options = {}) => {
   const {
     category = "primary",
     relatedField = null,
-    useReactQuery = true,
     pendingFiles = [],
     onFilesUploaded,
   } = options;
 
   const queryClient = useQueryClient();
+  const { showError } = useToast();
   const [fileErrors, setFileErrors] = useState([]);
 
   const allFilesQueryKey = ["files", caseId];
 
   const {
     data: allFiles = [],
-    isLoading: loading,
-    error,
     refetch,
   } = useQuery({
     queryKey: allFilesQueryKey,
     queryFn: () => fileApi.getFiles(caseId),
-    enabled: !!caseId && useReactQuery,
+    enabled: !!caseId,
   });
 
   const filterFiles = (files) => files.filter((file) =>
     file.category === category && (!relatedField || file.related_field === relatedField),
   );
 
-  // Fallback для обычного state management (если useReactQuery = false)
-  const [fallbackFiles, setFallbackFiles] = useState([]);
-  const [uploading, setUploading] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-
-  // Получение файлов обычным способом (fallback)
-  const fetchFiles = useCallback(async () => {
-    if (!caseId || useReactQuery) return;
-
-    try {
-      const response = await fileApi.getFiles(caseId);
-      setFallbackFiles(response);
-    } catch (error) {
-      console.error("Ошибка при загрузке файлов:", error);
-    }
-  }, [caseId, useReactQuery]);
-
-  useEffect(() => {
-    if (!useReactQuery) {
-      fetchFiles();
-    }
-  }, [fetchFiles, useReactQuery]);
-
-  // Валидация файлов
-  const validateFiles = (fileList, currentFiles = caseId
-    ? (useReactQuery ? allFiles : fallbackFiles)
-    : pendingFiles) => {
+  const validateFiles = (fileList, currentFiles = caseId ? allFiles : pendingFiles) => {
     const errors = [];
     const MAX_FILE_SIZE = 15 * 1024 * 1024; // 15 MB
     const MAX_CASE_SIZE_MB = 100;
 
     // Разрешенные расширения
-    const allowedExtensions = {
-      primary: [
-        "jpg",
-        "jpeg",
+    const documents = ["pdf", "jpg", "jpeg", "png", "msg", "eml"];
+    const primary = [
+        ...documents,
         "jfif",
-        "png",
-        "pdf",
         "doc",
         "docx",
         "txt",
@@ -86,16 +58,10 @@ export const useUnifiedFileManagement = (caseId, options = {}) => {
         "zip",
         "rar",
         "7z",
-        "msg",
-        "eml",
         "webp",
         "rpm",
-      ],
-      warranty: ["pdf", "jpg", "jpeg", "png", "msg", "eml"],
-    };
-
-    const currentAllowedExtensions =
-      allowedExtensions[category] || allowedExtensions.primary;
+    ];
+    const currentAllowedExtensions = category === "primary" ? primary : documents;
 
     const currentTotalSize = currentFiles.reduce(
       (acc, f) => acc + (f.size_bytes ?? f.size ?? 0),
@@ -104,15 +70,17 @@ export const useUnifiedFileManagement = (caseId, options = {}) => {
     let newFilesSize = 0;
 
     Array.from(fileList).forEach((file) => {
-      if (file.size === 0) errors.push(`Файл "${file.name}" пустой`);
-      if (file.size > MAX_FILE_SIZE) {
-        errors.push(`"${file.name}" слишком велик (макс. 15 МБ)`);
+      const size = file.size_bytes ?? file.size;
+      const name = file.original_name ?? file.name;
+      if (size === 0) errors.push(`Файл "${name}" пустой`);
+      if (size > MAX_FILE_SIZE) {
+        errors.push(`"${name}" слишком велик (макс. 15 МБ)`);
       }
-      const ext = file.name.split(".").pop().toLowerCase();
+      const ext = name.split(".").pop().toLowerCase();
       if (!currentAllowedExtensions.includes(ext)) {
         errors.push(`Формат .${ext} не поддерживается`);
       }
-      newFilesSize += file.size;
+      newFilesSize += size;
     });
 
     if (currentTotalSize + newFilesSize > MAX_CASE_SIZE_MB * 1024 * 1024) {
@@ -137,11 +105,7 @@ export const useUnifiedFileManagement = (caseId, options = {}) => {
         err.validationErrors = errors;
         throw err;
       }
-      if (category === "warranty" && relatedField) {
-        return fileApi.uploadWarrantyFiles(caseId, relatedField, fileList);
-      } else {
-        return fileApi.uploadFile(caseId, category, fileList, relatedField);
-      }
+      return fileApi.uploadFile(caseId, category, fileList, relatedField);
     },
     onSuccess: (uploadedFiles) => {
       onFilesUploaded?.(uploadedFiles);
@@ -193,145 +157,56 @@ export const useUnifiedFileManagement = (caseId, options = {}) => {
     },
   });
 
-  // Загрузка файлов обычным способом (fallback)
-  const uploadFilesFallback = async (fileList) => {
-    setUploading(true);
-    try {
-      const currentFiles = caseId ? await fileApi.getFiles(caseId) : pendingFiles;
-      const errors = validateFiles(fileList, currentFiles);
-      if (errors.length > 0) {
-        setFileErrors(errors);
-        return false;
-      }
-      const response = await fileApi.uploadFile(
-        caseId,
-        category,
-        fileList,
-        relatedField,
-      );
-      await fetchFiles();
-      setFileErrors([]);
-      onFilesUploaded?.(response);
-      return response;
-    } catch (error) {
-      const serverErrorRaw =
-        error.response?.data?.detail || "Ошибка сервера при загрузке";
-
-      let serverError = Array.isArray(serverErrorRaw)
-        ? serverErrorRaw.map((e) => {
-            const msg = typeof e === "string" ? e : e?.msg;
-            if (msg?.includes("Неподдерживаемый формат файла для категории")) {
-              return "Неподдерживаемый формат файла";
-            }
-            return msg || JSON.stringify(e);
-          })
-        : [serverErrorRaw];
-
-      // Дополнительная обработка для ТТН и других категорий
-      const processedErrors = serverError.map((error) => {
-        if (
-          typeof error === "string" &&
-          error.includes("Неподдерживаемый формат файла для категории")
-        ) {
-          return "Неподдерживаемый формат файла";
-        }
-        return error;
-      });
-
-      setFileErrors(processedErrors);
-      return false;
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  // Удаление файлов через React Query
+  // Сохранение и выход из формы ждут и удаления, и привязки документа.
   const deleteMutation = useMutation({
-    mutationFn: (fileId) => fileApi.deleteFile(fileId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: allFilesQueryKey });
-    },
-    onError: (error) => {
-      console.error("Ошибка удаления файла:", error);
-    },
+    mutationKey: ["case-file-upload", caseId],
+    mutationFn: (id) => fileApi.deleteFile(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: allFilesQueryKey }),
   });
 
-  // Привязка существующего файла к случаю
   const linkMutation = useMutation({
-    mutationFn: ({ existingFileId }) =>
-      fileApi.linkExistingFile(caseId, existingFileId, category, relatedField),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: allFilesQueryKey });
-    },
-    onError: (error) => {
-      console.error("Ошибка при привязке файла:", error);
-      const errorMsg = error.response?.data?.detail || "Ошибка привязки файла";
-      setFileErrors((prev) => [...prev, errorMsg]);
-    },
+    mutationKey: ["case-file-upload", caseId],
+    mutationFn: (id) => fileApi.linkExistingFile(caseId, id, category, relatedField),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: allFilesQueryKey }),
   });
-
-  // Удаление файлов обычным способом (fallback)
-  const deleteFileFallback = async (fileId) => {
-    try {
-      setDeleting(true);
-      await fileApi.deleteFile(fileId);
-      setFallbackFiles((prev) => prev.filter((f) => f.id !== fileId));
-    } catch (error) {
-      console.error("Ошибка при удалении:", error);
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  // Общие функции
-  const uploadFiles = useReactQuery
-    ? (fileList) => uploadMutation.mutate(fileList)
-    : uploadFilesFallback;
-
-  const uploadFilesAsync = useReactQuery
-    ? (fileList) => uploadMutation.mutateAsync(fileList)
-    : uploadFilesFallback;
-
-  const deleteFile = useReactQuery
-    ? (fileId) => deleteMutation.mutate(fileId)
-    : deleteFileFallback;
-
-  const deleteFileAsync = useReactQuery
-    ? (fileId) => deleteMutation.mutateAsync(fileId)
-    : deleteFileFallback;
-
-  const downloadFile = (fileId, fileName) => {
-    fileApi.downloadFile(fileId, fileName);
-  };
-
-  const downloadArchive = () => {
-    if (category === "warranty" && relatedField) {
-      fileApi.downloadWarrantyArchive(caseId, relatedField);
-    } else {
-      fileApi.downloadArchive(caseId, category);
-    }
-  };
 
   return {
-    files: filterFiles(useReactQuery ? allFiles : fallbackFiles),
-    loading: useReactQuery ? loading : false,
-    uploading: useReactQuery ? uploadMutation.isPending : uploading,
-    isDeleting: useReactQuery ? deleteMutation.isPending : deleting,
-    linkFileAsync: useReactQuery
-      ? (id) => linkMutation.mutateAsync({ existingFileId: id })
-      : null,
-    isLinking: useReactQuery ? linkMutation.isPending : false,
-    error,
+    files: filterFiles(allFiles),
+    isDeleting: deleteMutation.isPending,
+    deleteError: deleteMutation.error
+      ? formatApiError(deleteMutation.error, "Не удалось удалить файл. Повторите попытку.")
+      : undefined,
+    resetDelete: deleteMutation.reset,
+    deleteFile: async (id) => {
+      try {
+        await deleteMutation.mutateAsync(id);
+        return true;
+      } catch {
+        // Оставляем окно открытым: ошибку и повтор показывает DeleteConfirmDialog.
+        return false;
+      }
+    },
+    linkFileAsync: (id) => linkMutation.mutateAsync(id),
     fileErrors,
     setFileErrors,
     validateFiles,
-    uploadFiles,
-    uploadFilesAsync,
-    deleteFile,
-    deleteFileAsync,
-    downloadFile,
-    downloadArchive,
-    refetch: useReactQuery ? refetch : fetchFiles,
+    uploadFiles: (files) => uploadMutation.mutate(Array.from(files)),
+    uploadFilesAsync: (files) => uploadMutation.mutateAsync(Array.from(files)),
+    downloadFile: async (id, name) => {
+      try {
+        await fileApi.downloadFile(id, name);
+      } catch (error) {
+        showError("Не удалось скачать файл", formatApiError(error, "Повторите попытку."));
+      }
+    },
+    downloadArchive: async () => {
+      try {
+        await fileApi.downloadArchive(caseId, category);
+      } catch (error) {
+        showError("Не удалось скачать архив", formatApiError(error, "Повторите попытку."));
+      }
+    },
+    refetch,
   };
 };
 
@@ -358,7 +233,7 @@ export function useEditFileUploads({ caseId, editing, disabled = false, onCancel
   const requestExit = async (nextAction) => {
     if (disabled || cancelling.current) return;
     if (queryClient.isMutating({ mutationKey: ["case-file-upload", caseId] })) {
-      onError("Дождитесь завершения загрузки файлов");
+      onError(FEEDBACK_LABELS.waitForFiles);
       return;
     }
     if (editing && uploadedIds.current.size) {
@@ -371,7 +246,7 @@ export function useEditFileUploads({ caseId, editing, disabled = false, onCancel
   const confirmExit = async () => {
     if (!action || disabled || cancelling.current) return;
     if (queryClient.isMutating({ mutationKey: ["case-file-upload", caseId] })) {
-      onError("Дождитесь завершения загрузки файлов");
+      onError(FEEDBACK_LABELS.waitForFiles);
       return;
     }
     cancelling.current = true;

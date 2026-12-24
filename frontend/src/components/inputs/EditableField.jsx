@@ -2,6 +2,7 @@ import { useEditableField } from "../../hooks/useEditableField";
 
 export const EditableField = ({
   label,
+  ariaLabel,
   value,
   isEditing,
   onChange,
@@ -37,17 +38,20 @@ export const EditableField = ({
       )}
       {type === "textarea" ? (
         <textarea
+          aria-label={ariaLabel}
           maxLength={maxLength}
           value={displayValue}
           disabled={isDisabled}
           onChange={handleChange}
           aria-invalid={Boolean(error)}
           placeholder={placeholder}
-          className={`min-h-[80px] resize-y pt-2 ${baseStyles}`}
+          className={`min-h-20 resize-y pt-2 ${baseStyles}`}
         />
       ) : (
         <input
+          aria-label={ariaLabel}
           type={type === "number" ? "number" : "text"}
+          inputMode={type === "integer" ? "numeric" : undefined}
           maxLength={maxLength}
           value={displayValue}
           disabled={isDisabled}
