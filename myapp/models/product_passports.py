@@ -35,7 +35,6 @@ class ProductPassport(Base):
             "(locomotive_model_id IS NULL AND train_model_id IS NOT NULL)",
             name="ck_product_passports_one_model",
         ),
-        Index("ix_product_passports_locomotive_model_id", "locomotive_model_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -83,11 +82,7 @@ class ProductPassportNode(Base):
     __tablename__ = "product_passport_nodes"
     __table_args__ = (
         UniqueConstraint("passport_id", "omega_code"),
-        Index("ix_product_passport_nodes_passport_id", "passport_id"),
         Index("ix_product_passport_nodes_parent", "passport_id", "parent_omega_code"),
-        Index("ix_product_passport_nodes_peshka", "peshka"),
-        Index("ix_product_passport_nodes_serial_number", "serial_number"),
-        Index("ix_product_passport_nodes_stockobj_code", "stockobj_code"),
         Index("ix_product_passport_nodes_supplier_id", "supplier_id"),
         Index("ix_product_passport_nodes_equipment_id", "equipment_id"),
     )
@@ -185,7 +180,7 @@ class CasePassportLink(Base):
     )
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     case_id: Mapped[int] = mapped_column(
-        ForeignKey("repair_case_equipment.id", ondelete="CASCADE"), index=True
+        ForeignKey("repair_case_equipment.id", ondelete="CASCADE")
     )
     node_id: Mapped[int] = mapped_column(
         ForeignKey("product_passport_nodes.id", ondelete="RESTRICT"), index=True
@@ -262,7 +257,7 @@ class ProductPassportEventItem(Base):
     __table_args__ = (UniqueConstraint("event_id", "node_id"),)
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     event_id: Mapped[int] = mapped_column(
-        ForeignKey("product_passport_events.id", ondelete="RESTRICT"), index=True
+        ForeignKey("product_passport_events.id", ondelete="RESTRICT")
     )
     node_id: Mapped[int] = mapped_column(
         ForeignKey("product_passport_nodes.id", ondelete="RESTRICT"), index=True

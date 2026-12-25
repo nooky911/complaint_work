@@ -1,4 +1,4 @@
-from sqlalchemy import Integer, Date, String, ForeignKey, Index
+from sqlalchemy import Integer, Date, String, ForeignKey
 from sqlalchemy.orm import relationship, Mapped, mapped_column
 from datetime import date
 
@@ -9,14 +9,6 @@ class WaybillDoc(Base):
     """ТТН о передвижении оборудования"""
 
     __tablename__ = "waybill_docs"
-    __table_args__ = (
-        Index("idx_waybill_docs_case_id", "case_id"),
-        Index("idx_waybill_ttn_replacement", "ttn_replacement"),
-        Index("idx_waybill_ttn_from_rc", "ttn_from_rc"),
-        Index("idx_waybill_ttn_to_supplier", "ttn_to_supplier"),
-        Index("idx_waybill_ttn_from_supplier", "ttn_from_supplier"),
-    )
-
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
 
     ttn_replacement: Mapped[str | None] = mapped_column(String(50))
